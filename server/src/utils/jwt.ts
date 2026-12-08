@@ -1,0 +1,58 @@
+import type { CookieOptions } from "express";
+import jwt from "jsonwebtoken";
+import type { OrganizationRole } from "@ems/shared";
+import { env } from "../config/env.js";
+import { AppError } from "../middleware/errorHandler.js";
+
+export const AUTH_COOKIE_NAME = "ems_token";
+
+export interface AuthTokenPayload {
+  orgId: string;
+  role: OrganizationRole;
+}
+
+function getJwtSecret(): string {
+  if (!env.JWT_SECRET) {
+    throw new AppError("JWT_SECRET is not configured in server/.env", 500);
+  }
+  return env.JWT_SECRET;
+}
+
+export function signAuthToken(payload: AuthTokenPayload): string {
+  return jwt.sign(payload, getJwtSecret(), { expiresIn: "7d" });
+}
+
+export function verifyAuthToken(token: string): AuthTokenPayload {
+  const decoded = jwt.verify(token, getJwtSecret());
+  if (
+    typeof decoded !== "object" ||
+    decoded === null ||
+    typeof decoded.orgId !== "string" ||
+    (decoded.role !== "org" && decoded.role !== "admin")
+  ) {
+    throw new AppError("Invalid authentication token", 401);
+  }
+  return {
+    orgId: decoded.orgId,
+    role: decoded.role,
+  };
+}
+
+export function getAuthCookieOptions(): CookieOptions {
+  return {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  };
+}
+
+export function getClearAuthCookieOptions(): CookieOptions {
+  return {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: env.NODE_ENV === "production",
+    path: "/",
+  };
+}

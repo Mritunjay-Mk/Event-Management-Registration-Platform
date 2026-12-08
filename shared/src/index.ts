@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export * from "./auth.schema.js";
+
 export interface ApiResponse<T = unknown> {
   success: boolean;
   data?: T;
@@ -27,3 +29,16 @@ export const paginationQuerySchema = z.object({
 });
 
 export type PaginationQuery = z.infer<typeof paginationQuerySchema>;
+
+export function getOptimizedImageUrl(url: string, width = 800): string {
+  if (!url || !url.includes("res.cloudinary.com") || !url.includes("/upload/")) {
+    return url;
+  }
+  const marker = "/upload/";
+  const idx = url.indexOf(marker);
+  if (idx === -1) return url;
+  const prefix = url.slice(0, idx + marker.length);
+  const rest = url.slice(idx + marker.length);
+  if (rest.startsWith("f_auto")) return url;
+  return `${prefix}f_auto,q_auto,w_${width}/${rest}`;
+}

@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
+import multer from "multer";
 import { ZodError } from "zod";
 import type { ApiResponse } from "@ems/shared";
 
@@ -32,6 +33,18 @@ export function errorHandler(
       success: false,
       error: err.message,
       ...(err.details !== undefined ? { details: err.details } : {}),
+    });
+    return;
+  }
+
+  if (err instanceof multer.MulterError) {
+    const message =
+      err.code === "LIMIT_FILE_SIZE"
+        ? "Image size must not exceed 2MB"
+        : err.message;
+    res.status(400).json({
+      success: false,
+      error: message,
     });
     return;
   }

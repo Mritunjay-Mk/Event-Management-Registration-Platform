@@ -5,6 +5,7 @@ import type {
   EventBasicDetailsInput,
   EventDto,
   EventListItemDto,
+  FormFieldDto,
   UpdateEventInput,
 } from "@ems/shared";
 import { DASHBOARD_STATS_KEY } from "@/hooks/useDashboard";
@@ -146,6 +147,31 @@ export function useUploadEventMedia(id: string) {
     },
     onError: (error) => {
       toast.error(getErrorMessage(error, "Could not upload media"));
+    },
+  });
+}
+
+export function useUpdateFormFields(id: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (formFields: FormFieldDto[]): Promise<EventDto> => {
+      const { data } = await api.patch<ApiResponse<{ event: EventDto }>>(
+        `/events/${id}/form-fields`,
+        { formFields }
+      );
+      if (!data.success || !data.data) {
+        throw new Error(data.error || "Failed to save form fields");
+      }
+      return data.data.event;
+    },
+    onSuccess: (event) => {
+      queryClient.setQueryData(eventQueryKey(event.id), event);
+      void queryClient.invalidateQueries({ queryKey: ["events"] });
+      toast.success("Registration form saved");
+    },
+    onError: (error) => {
+      toast.error(getErrorMessage(error, "Could not save registration form"));
     },
   });
 }

@@ -4,6 +4,7 @@ import {
   eventRegistrationSettingsSchema,
   ticketCategoryInputSchema,
   updateEventSchema,
+  updateFormFieldsSchema,
   updateTicketCategorySchema,
 } from "@ems/shared";
 import {
@@ -12,6 +13,7 @@ import {
   getEventById,
   listEvents,
   updateEvent,
+  updateEventFormFields,
   uploadEventMedia,
 } from "../controllers/event.controller.js";
 import {
@@ -48,6 +50,11 @@ router.patch(
   "/:id/registration-settings",
   validate(eventRegistrationSettingsSchema),
   updateRegistrationSettings
+);
+router.patch(
+  "/:id/form-fields",
+  validate(updateFormFieldsSchema),
+  updateEventFormFields
 );
 
 export default router;

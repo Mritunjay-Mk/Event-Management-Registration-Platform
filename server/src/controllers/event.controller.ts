@@ -6,7 +6,9 @@ import type {
   EventDto,
   EventListItemDto,
   UpdateEventInput,
+  UpdateFormFieldsInput,
 } from "@ems/shared";
+import { createDefaultFormFields } from "@ems/shared";
 import { uploadBufferToCloudinary } from "../config/cloudinary.js";
 import { AppError } from "../middleware/errorHandler.js";
 import { Event, type IEvent } from "../models/Event.js";
@@ -61,38 +63,6 @@ export function serializeEvent(event: IEvent): EventDto {
     createdAt: event.createdAt.toISOString(),
     updatedAt: event.updatedAt.toISOString(),
   };
-}
-
-function createDefaultFormFields() {
-  return [
-    {
-      id: "full_name",
-      label: "Full Name",
-      type: "text" as const,
-      required: true,
-      options: [],
-      placeholder: "Enter your full name",
-      order: 0,
-    },
-    {
-      id: "email",
-      label: "Email Address",
-      type: "email" as const,
-      required: true,
-      options: [],
-      placeholder: "you@example.com",
-      order: 1,
-    },
-    {
-      id: "phone",
-      label: "Phone Number",
-      type: "phone" as const,
-      required: true,
-      options: [],
-      placeholder: "+91 98765 43210",
-      order: 2,
-    },
-  ];
 }
 
 function createDefaultLandingPage(input: EventBasicDetailsInput) {
@@ -387,6 +357,41 @@ export async function uploadEventMedia(
         event: serializeEvent(event),
         url: uploaded.url,
       },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function updateEventFormFields(
+  req: Request,
+  res: Response<ApiResponse<{ event: EventDto }>>,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.org) {
+      throw new AppError("Authentication required", 401);
+    }
+
+    const event = await findOwnedEventOrThrow(req.params.id, req.org._id);
+    const { formFields } = req.body as UpdateFormFieldsInput;
+
+    event.formFields = formFields.map((field, index) => ({
+      ...field,
+      options:
+        field.type === "dropdown" ||
+        field.type === "radio" ||
+        field.type === "checkbox"
+          ? field.options
+          : [],
+      order: index,
+    }));
+
+    await event.save();
+
+    res.status(200).json({
+      success: true,
+      data: { event: serializeEvent(event) },
     });
   } catch (error) {
     next(error);

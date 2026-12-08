@@ -3,6 +3,7 @@ import { z } from "zod";
 export * from "./auth.schema.js";
 export * from "./dashboard.schema.js";
 export * from "./event.schema.js";
+export * from "./form.schema.js";
 export * from "./ticket.schema.js";
 
 export interface ApiResponse<T = unknown> {

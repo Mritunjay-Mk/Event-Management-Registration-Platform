@@ -3,6 +3,7 @@ import { Route, Routes } from "react-router-dom";
 import { GuestOnlyRoute } from "@/components/auth/GuestOnlyRoute";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { PageLoader } from "@/components/common/PageLoader";
+import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 
 const HomePage = lazy(() => import("@/pages/HomePage"));
 const LoginPage = lazy(() => import("@/pages/LoginPage"));
@@ -22,8 +23,9 @@ export function AppRoutes() {
         </Route>
 
         <Route element={<ProtectedRoute />}>
-          <Route path="/dashboard" element={<DashboardPage />} />
-          <Route path="/dashboard/*" element={<DashboardPage />} />
+          <Route element={<DashboardLayout />}>
+            <Route path="/dashboard" element={<DashboardPage />} />
+          </Route>
         </Route>
 
         <Route path="*" element={<NotFoundPage />} />

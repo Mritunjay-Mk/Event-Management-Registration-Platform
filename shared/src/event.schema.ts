@@ -240,3 +240,20 @@ export const updateEventSchema = eventBasicDetailsBaseSchema
 
 export type EventBasicDetailsInput = z.infer<typeof eventBasicDetailsSchema>;
 export type UpdateEventInput = z.infer<typeof updateEventSchema>;
+
+export const EVENT_STATUS_ACTIONS = [
+  "publish",
+  "unpublish",
+  "cancel",
+  "close_registrations",
+  "reopen_registrations",
+] as const;
+
+export type EventStatusAction = (typeof EVENT_STATUS_ACTIONS)[number];
+
+export const eventStatusActionSchema = z.object({
+  action: z.enum(EVENT_STATUS_ACTIONS),
+});
+
+export type EventStatusActionInput = z.infer<typeof eventStatusActionSchema>;
+

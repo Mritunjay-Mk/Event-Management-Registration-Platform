@@ -11,6 +11,7 @@ import authRoutes from "./routes/auth.routes.js";
 import dashboardRoutes from "./routes/dashboard.routes.js";
 import eventRoutes from "./routes/event.routes.js";
 import healthRoutes from "./routes/health.routes.js";
+import publicRoutes from "./routes/public.routes.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -41,6 +42,7 @@ app.use("/api/health", healthRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/events", eventRoutes);
+app.use("/api/public", publicRoutes);
 app.use("/api/*", notFoundHandler);
 
 if (env.NODE_ENV === "production") {

@@ -5,6 +5,7 @@ import type {
   EventBasicDetailsInput,
   EventDto,
   EventListItemDto,
+  EventStatusActionInput,
   UpdateEventInput,
   UpdateFormFieldsInput,
   UpdateLandingPageInput,
@@ -63,6 +64,13 @@ export function serializeEvent(event: IEvent): EventDto {
     formFields: event.formFields ?? [],
     createdAt: event.createdAt.toISOString(),
     updatedAt: event.updatedAt.toISOString(),
+  };
+}
+
+export function serializePublicEvent(event: IEvent): EventDto {
+  return {
+    ...serializeEvent(event),
+    onlineLink: "",
   };
 }
 
@@ -430,6 +438,58 @@ export async function updateEventLandingPage(
 
     if (description !== undefined) {
       event.description = description;
+    }
+
+    await event.save();
+
+    res.status(200).json({
+      success: true,
+      data: { event: serializeEvent(event) },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function updateEventStatus(
+  req: Request,
+  res: Response<ApiResponse<{ event: EventDto }>>,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.org) {
+      throw new AppError("Authentication required", 401);
+    }
+
+    const event = await findOwnedEventOrThrow(req.params.id, req.org._id);
+    const { action } = req.body as EventStatusActionInput;
+
+    switch (action) {
+      case "publish": {
+        const ticketCount = await TicketCategory.countDocuments({
+          eventId: event._id,
+        });
+        if (ticketCount === 0) {
+          throw new AppError(
+            "Add at least one ticket category before publishing this event",
+            400
+          );
+        }
+        event.status = "published";
+        break;
+      }
+      case "unpublish":
+        event.status = "unpublished";
+        break;
+      case "cancel":
+        event.status = "cancelled";
+        break;
+      case "close_registrations":
+        event.registrationsClosed = true;
+        break;
+      case "reopen_registrations":
+        event.registrationsClosed = false;
+        break;
     }
 
     await event.save();

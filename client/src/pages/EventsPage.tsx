@@ -3,6 +3,8 @@ import {
   Calendar,
   CalendarPlus,
   Edit3,
+  ExternalLink,
+  Eye,
   MapPin,
   Plus,
   Search,
@@ -241,13 +243,30 @@ export default function EventsPage() {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2 border-t pt-3">
+                <div className="flex items-center gap-1.5 border-t pt-3">
                   <Button asChild size="sm" variant="outline" className="flex-1">
                     <Link to={`/dashboard/events/${event.id}/wizard`}>
                       <Edit3 className="h-3.5 w-3.5" />
-                      Edit Wizard
+                      Edit
                     </Link>
                   </Button>
+                  <Button asChild size="sm" variant="ghost" aria-label={`Preview ${event.name}`}>
+                    <Link to={`/dashboard/events/${event.id}/preview`} title="Preview">
+                      <Eye className="h-4 w-4" />
+                    </Link>
+                  </Button>
+                  {event.status === "published" && (
+                    <Button asChild size="sm" variant="ghost" aria-label={`Open ${event.name}`}>
+                      <Link
+                        to={`/event/${event.slug}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        title="Open Public Page"
+                      >
+                        <ExternalLink className="h-4 w-4" />
+                      </Link>
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     size="sm"

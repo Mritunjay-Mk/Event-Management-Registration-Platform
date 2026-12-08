@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   eventBasicDetailsSchema,
   eventRegistrationSettingsSchema,
+  eventStatusActionSchema,
   ticketCategoryInputSchema,
   updateEventSchema,
   updateFormFieldsSchema,
@@ -16,6 +17,7 @@ import {
   updateEvent,
   updateEventFormFields,
   updateEventLandingPage,
+  updateEventStatus,
   uploadEventMedia,
 } from "../controllers/event.controller.js";
 import {
@@ -62,6 +64,11 @@ router.patch(
   "/:id/landing-page",
   validate(updateLandingPageSchema),
   updateEventLandingPage
+);
+router.patch(
+  "/:id/status",
+  validate(eventStatusActionSchema),
+  updateEventStatus
 );
 
 export default router;

@@ -113,6 +113,12 @@ export interface RegistrationAvailability {
   totalSeatsRemaining: number | null;
 }
 
+export interface PublicEventResponse<TEvent> {
+  event: TEvent;
+  tickets: TicketCategoryDto[];
+  availability: RegistrationAvailability;
+}
+
 export function getRegistrationAvailability(
   event: {
     status: EventStatus;

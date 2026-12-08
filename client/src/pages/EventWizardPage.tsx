@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { ArrowLeft, Check, CheckCircle2 } from "lucide-react";
+import { ArrowLeft, Check } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { EventBasicDetailsInput } from "@ems/shared";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +16,7 @@ import { WizardBasicDetailsStep } from "@/components/wizard/WizardBasicDetailsSt
 import { WizardFormStep } from "@/components/wizard/WizardFormStep";
 import { WizardLandingStep } from "@/components/wizard/WizardLandingStep";
 import { WizardMediaStep } from "@/components/wizard/WizardMediaStep";
+import { WizardReviewPublishStep } from "@/components/wizard/WizardReviewPublishStep";
 import { WizardTicketsStep } from "@/components/wizard/WizardTicketsStep";
 import { useCreateEvent, useEvent, useUpdateEvent } from "@/hooks/useEvents";
 import { cn } from "@/lib/utils";
@@ -214,65 +215,8 @@ export default function EventWizardPage() {
         />
       )}
 
-      {activeStep >= 6 && event && (
-        <Card className="shadow-sm">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-lg">
-              <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-              Draft Event Saved
-            </CardTitle>
-            <CardDescription>
-              Basic details and media for <span className="font-medium text-slate-900">{event.name}</span>{" "}
-              are saved under slug{" "}
-              <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">
-                /event/{event.slug}
-              </code>
-              .
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid gap-3 rounded-lg border bg-slate-50/70 p-4 text-sm sm:grid-cols-2">
-              <div>
-                <p className="text-xs text-slate-500">Category &amp; Mode</p>
-                <p className="font-medium capitalize text-slate-900">
-                  {event.category} · {event.mode}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500">Schedule</p>
-                <p className="font-medium text-slate-900">
-                  {event.date
-                    ? new Date(event.date).toLocaleDateString("en-IN", {
-                        day: "numeric",
-                        month: "short",
-                        year: "numeric",
-                      })
-                    : "TBD"}{" "}
-                  ({event.startTime} - {event.endTime} IST)
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500">Status</p>
-                <p className="font-medium capitalize text-slate-900">{event.status}</p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-500">Default Form Fields</p>
-                <p className="font-medium text-slate-900">
-                  {event.formFields.length} fields initialized
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <Button variant="outline" onClick={() => goToStep(5)}>
-                Back to Landing Page
-              </Button>
-              <Button asChild>
-                <Link to="/dashboard/events">Back to Events List</Link>
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+      {activeStep === 6 && event && (
+        <WizardReviewPublishStep event={event} onBack={() => goToStep(5)} />
       )}
     </div>
   );

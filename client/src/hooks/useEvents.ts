@@ -5,6 +5,7 @@ import type {
   EventBasicDetailsInput,
   EventDto,
   EventListItemDto,
+  EventStatusAction,
   FormFieldDto,
   UpdateEventInput,
   UpdateLandingPageInput,
@@ -226,6 +227,41 @@ export function useUpdateLandingPage(id: string) {
     },
     onError: (error) => {
       toast.error(getErrorMessage(error, "Could not save landing page"));
+    },
+  });
+}
+
+const STATUS_ACTION_MESSAGES: Record<EventStatusAction, string> = {
+  publish: "Event is now published and live!",
+  unpublish: "Event moved to unpublished",
+  cancel: "Event has been cancelled",
+  close_registrations: "Registrations closed",
+  reopen_registrations: "Registrations reopened",
+};
+
+export function useUpdateEventStatus(id: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (action: EventStatusAction): Promise<EventDto> => {
+      const { data } = await api.patch<ApiResponse<{ event: EventDto }>>(
+        `/events/${id}/status`,
+        { action }
+      );
+      if (!data.success || !data.data) {
+        throw new Error(data.error || "Failed to update event status");
+      }
+      return data.data.event;
+    },
+    onSuccess: (event, action) => {
+      queryClient.setQueryData(eventQueryKey(event.id), event);
+      void queryClient.invalidateQueries({ queryKey: ["events"] });
+      void queryClient.invalidateQueries({ queryKey: DASHBOARD_STATS_KEY });
+      void queryClient.invalidateQueries({ queryKey: ["publicEvent", event.slug] });
+      toast.success(STATUS_ACTION_MESSAGES[action]);
+    },
+    onError: (error) => {
+      toast.error(getErrorMessage(error, "Could not update event status"));
     },
   });
 }

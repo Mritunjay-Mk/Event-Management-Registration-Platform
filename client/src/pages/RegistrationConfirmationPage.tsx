@@ -22,6 +22,7 @@ import {
   getOptimizedImageUrl,
   type RegistrationConfirmationDto,
 } from "@ems/shared";
+import { QrTicketPass } from "@/components/tickets/QrTicketPass";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -160,34 +161,42 @@ export default function RegistrationConfirmationPage() {
           </div>
 
           <div className="space-y-6 p-6">
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-5 py-4">
-              <div>
-                <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
-                  Registration ID
-                </p>
-                <p className="mt-1 font-mono text-2xl font-bold tracking-tight text-slate-900">
-                  {registration.registrationId}
-                </p>
+            <div className="flex flex-col gap-5 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-3">
+                <div>
+                  <p className="text-xs font-medium uppercase tracking-wider text-slate-500">
+                    Registration ID
+                  </p>
+                  <p className="mt-1 font-mono text-2xl font-bold tracking-tight text-slate-900">
+                    {registration.registrationId}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleCopyId}
+                  className="print:hidden"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="h-4 w-4 text-emerald-600" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-4 w-4" />
+                      Copy ID
+                    </>
+                  )}
+                </Button>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleCopyId}
-                className="print:hidden"
-              >
-                {copied ? (
-                  <>
-                    <Check className="h-4 w-4 text-emerald-600" />
-                    Copied
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-4 w-4" />
-                    Copy ID
-                  </>
-                )}
-              </Button>
+
+              <QrTicketPass
+                registrationId={registration.registrationId}
+                eventSlug={event.slug}
+                ticketCategoryName={registration.ticketCategoryName}
+              />
             </div>
 
             <div className="grid gap-5 sm:grid-cols-2">

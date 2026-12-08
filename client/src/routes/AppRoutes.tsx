@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { Route, Routes } from "react-router-dom";
+import { AdminRoute } from "@/components/auth/AdminRoute";
 import { GuestOnlyRoute } from "@/components/auth/GuestOnlyRoute";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { PageLoader } from "@/components/common/PageLoader";
@@ -17,6 +18,7 @@ const ContactsPage = lazy(() => import("@/pages/ContactsPage"));
 const OrganizationProfilePage = lazy(
   () => import("@/pages/OrganizationProfilePage")
 );
+const AdminDashboardPage = lazy(() => import("@/pages/AdminDashboardPage"));
 const PublicEventPage = lazy(() => import("@/pages/PublicEventPage"));
 const RegistrationConfirmationPage = lazy(
   () => import("@/pages/RegistrationConfirmationPage")
@@ -58,6 +60,12 @@ export function AppRoutes() {
               path="/dashboard/profile"
               element={<OrganizationProfilePage />}
             />
+            <Route element={<AdminRoute />}>
+              <Route
+                path="/dashboard/admin"
+                element={<AdminDashboardPage />}
+              />
+            </Route>
           </Route>
         </Route>
 

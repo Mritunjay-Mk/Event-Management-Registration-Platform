@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   ArrowLeft,
-  BarChart3,
   Calendar,
   CalendarCheck,
   Check,
@@ -45,6 +44,10 @@ import {
 import { useEvent, useUpdateEventStatus } from "@/hooks/useEvents";
 import { formatIstDateTime } from "@/lib/date";
 
+const EventAnalyticsCharts = lazy(
+  () => import("@/components/events/EventAnalyticsCharts")
+);
+
 const STATUS_BADGE_CLASS: Record<string, string> = {
   published: "border-emerald-200 bg-emerald-50 text-emerald-700",
   draft: "border-slate-200 bg-slate-100 text-slate-700",
@@ -60,16 +63,6 @@ function formatShortIstDate(iso: string | null): string {
     year: "numeric",
     timeZone: "Asia/Kolkata",
   }).format(new Date(iso));
-}
-
-function formatTrendDayLabel(yyyyMmDd: string): string {
-  const parsed = new Date(`${yyyyMmDd}T00:00:00+05:30`);
-  if (Number.isNaN(parsed.getTime())) return yyyyMmDd;
-  return new Intl.DateTimeFormat("en-IN", {
-    day: "numeric",
-    month: "short",
-    timeZone: "Asia/Kolkata",
-  }).format(parsed);
 }
 
 function EventDetailSkeleton() {
@@ -224,11 +217,6 @@ export default function EventDetailPage() {
   const rangeEnd = Math.min(
     pagination.total,
     pagination.page * pagination.limit
-  );
-
-  const maxDailyCount = Math.max(
-    1,
-    ...(analytics?.dailyTrend.map((d) => d.count) ?? [1])
   );
 
   const isRefreshing = analyticsFetching || registrationsFetching;
@@ -469,106 +457,19 @@ export default function EventDetailPage() {
         </Card>
       </section>
 
-      <section className="grid gap-6 lg:grid-cols-2">
-        <Card className="shadow-sm">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Ticket className="h-4 w-4 text-primary" />
-              Ticket Tier Breakdown
-            </CardTitle>
-            <CardDescription>
-              Live seat consumption across each ticket category
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {analyticsLoading ? (
-              <div className="space-y-3">
-                <Skeleton className="h-12 w-full" />
-                <Skeleton className="h-12 w-full" />
-              </div>
-            ) : !analytics || analytics.ticketBreakdown.length === 0 ? (
-              <p className="text-sm text-slate-500">
-                No ticket categories configured yet. Add ticket tiers in Step 3
-                of the event wizard.
-              </p>
-            ) : (
-              <div className="space-y-4">
-                {analytics.ticketBreakdown.map((tier) => (
-                  <div key={tier.id} className="space-y-1.5">
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="font-medium text-slate-900">
-                        {tier.name}
-                      </span>
-                      <span className="tabular-nums text-xs text-slate-600">
-                        {tier.registeredCount} / {tier.quantity} registered (
-                        {tier.remainingSeats} left)
-                      </span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className="h-full rounded-full bg-primary transition-all"
-                        style={{ width: `${tier.fillPercent}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card className="shadow-sm">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <BarChart3 className="h-4 w-4 text-primary" />
-              Daily Registrations (IST)
-            </CardTitle>
-            <CardDescription>
-              Recent registration trend over active signup days
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {analyticsLoading ? (
-              <div className="space-y-3">
-                <Skeleton className="h-8 w-full" />
-                <Skeleton className="h-8 w-full" />
-              </div>
-            ) : !analytics || analytics.dailyTrend.length === 0 ? (
-              <div className="rounded-lg border border-dashed bg-slate-50/70 px-4 py-8 text-center text-xs text-slate-500">
-                Daily signup bars will appear once attendees start registering.
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {analytics.dailyTrend.map((point) => {
-                  const barWidth = Math.max(
-                    6,
-                    Math.round((point.count / maxDailyCount) * 100)
-                  );
-                  return (
-                    <div
-                      key={point.date}
-                      className="flex items-center gap-3 text-xs"
-                    >
-                      <span className="w-16 shrink-0 font-medium text-slate-600">
-                        {formatTrendDayLabel(point.date)}
-                      </span>
-                      <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-slate-100">
-                        <div
-                          className="h-full rounded-full bg-indigo-500"
-                          style={{ width: `${barWidth}%` }}
-                        />
-                      </div>
-                      <span className="w-8 shrink-0 text-right font-semibold tabular-nums text-slate-900">
-                        {point.count}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </section>
+      <Suspense
+        fallback={
+          <section className="grid gap-6 lg:grid-cols-2">
+            <Skeleton className="h-72 w-full rounded-xl" />
+            <Skeleton className="h-72 w-full rounded-xl" />
+          </section>
+        }
+      >
+        <EventAnalyticsCharts
+          analytics={analytics}
+          isLoading={analyticsLoading}
+        />
+      </Suspense>
 
       <Card className="shadow-sm">
         <CardHeader className="space-y-4">

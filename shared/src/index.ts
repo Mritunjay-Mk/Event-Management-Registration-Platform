@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+export * from "./admin.schema.js";
 export * from "./auth.schema.js";
 export * from "./crm.schema.js";
 export * from "./dashboard.schema.js";

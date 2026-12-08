@@ -9,6 +9,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  ShieldCheck,
   Users,
   X,
 } from "lucide-react";
@@ -143,7 +144,17 @@ export function DashboardLayout() {
         </div>
 
         <nav className="flex-1 space-y-1 p-3">
-          {navItems.map((item) => {
+          {(user?.role === "admin"
+            ? [
+                ...navItems,
+                {
+                  label: "Admin Panel",
+                  to: "/dashboard/admin",
+                  icon: ShieldCheck,
+                },
+              ]
+            : navItems
+          ).map((item) => {
             const Icon = item.icon;
             return (
               <NavLink

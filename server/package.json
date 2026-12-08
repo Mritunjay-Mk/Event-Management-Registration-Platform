@@ -7,7 +7,8 @@
     "dev": "tsx watch --conditions=development src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "admin:promote": "tsx src/scripts/makeAdmin.ts"
   },
   "dependencies": {
     "@ems/shared": "*",

@@ -145,7 +145,7 @@ function createDefaultLandingPage(input: EventBasicDetailsInput) {
   };
 }
 
-async function findOwnedEventOrThrow(
+export async function findOwnedEventOrThrow(
   eventId: string,
   orgId: mongoose.Types.ObjectId
 ): Promise<IEvent> {

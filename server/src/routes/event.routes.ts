@@ -1,5 +1,11 @@
 import { Router } from "express";
-import { eventBasicDetailsSchema, updateEventSchema } from "@ems/shared";
+import {
+  eventBasicDetailsSchema,
+  eventRegistrationSettingsSchema,
+  ticketCategoryInputSchema,
+  updateEventSchema,
+  updateTicketCategorySchema,
+} from "@ems/shared";
 import {
   createEvent,
   deleteEvent,
@@ -8,6 +14,13 @@ import {
   updateEvent,
   uploadEventMedia,
 } from "../controllers/event.controller.js";
+import {
+  createTicket,
+  deleteTicket,
+  listTickets,
+  updateRegistrationSettings,
+  updateTicket,
+} from "../controllers/ticket.controller.js";
 import { requireAuth } from "../middleware/requireAuth.js";
 import { uploadSingleImage } from "../middleware/upload.js";
 import { validate } from "../middleware/validate.js";
@@ -22,5 +35,19 @@ router.get("/:id", getEventById);
 router.patch("/:id", validate(updateEventSchema), updateEvent);
 router.post("/:id/media", uploadSingleImage("image"), uploadEventMedia);
 router.delete("/:id", deleteEvent);
+
+router.get("/:id/tickets", listTickets);
+router.post("/:id/tickets", validate(ticketCategoryInputSchema), createTicket);
+router.patch(
+  "/:id/tickets/:ticketId",
+  validate(updateTicketCategorySchema),
+  updateTicket
+);
+router.delete("/:id/tickets/:ticketId", deleteTicket);
+router.patch(
+  "/:id/registration-settings",
+  validate(eventRegistrationSettingsSchema),
+  updateRegistrationSettings
+);
 
 export default router;

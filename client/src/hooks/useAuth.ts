@@ -6,6 +6,7 @@ import type {
   AuthOrganization,
   LoginInput,
   SignupInput,
+  UpdateOrganizationProfileInput,
 } from "@ems/shared";
 import { api, getErrorMessage } from "@/lib/api";
 import { useAuthStore } from "@/stores/authStore";
@@ -126,6 +127,53 @@ export function useLogout() {
     },
     onError: (error) => {
       toast.error(getErrorMessage(error, "Failed to log out"));
+    },
+  });
+}
+
+export interface UpdateProfilePayload {
+  values: UpdateOrganizationProfileInput;
+  logoFile?: File | null;
+}
+
+export function useUpdateProfile() {
+  const queryClient = useQueryClient();
+  const setUser = useAuthStore((state) => state.setUser);
+
+  return useMutation({
+    mutationFn: async ({
+      values,
+      logoFile,
+    }: UpdateProfilePayload): Promise<AuthOrganization> => {
+      const formData = new FormData();
+      formData.append("name", values.name);
+      formData.append("phone", values.phone);
+      formData.append("description", values.description ?? "");
+      if (logoFile) {
+        formData.append("logo", logoFile);
+      }
+
+      const { data } = await api.patch<
+        ApiResponse<{ organization: AuthOrganization }>
+      >("/auth/profile", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+
+      if (!data.success || !data.data?.organization) {
+        throw new Error(data.error || "Failed to update organization profile");
+      }
+
+      return data.data.organization;
+    },
+    onSuccess: (organization) => {
+      queryClient.setQueryData(AUTH_QUERY_KEY, organization);
+      setUser(organization);
+      toast.success("Organization profile saved");
+    },
+    onError: (error) => {
+      toast.error(
+        getErrorMessage(error, "Could not update organization profile")
+      );
     },
   });
 }

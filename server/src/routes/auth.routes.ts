@@ -1,7 +1,17 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
-import { loginSchema, signupSchema } from "@ems/shared";
-import { getMe, login, logout, signup } from "../controllers/auth.controller.js";
+import {
+  loginSchema,
+  signupSchema,
+  updateOrganizationProfileSchema,
+} from "@ems/shared";
+import {
+  getMe,
+  login,
+  logout,
+  signup,
+  updateProfile,
+} from "../controllers/auth.controller.js";
 import { requireAuth } from "../middleware/requireAuth.js";
 import { uploadSingleImage } from "../middleware/upload.js";
 import { validate } from "../middleware/validate.js";
@@ -30,5 +40,12 @@ router.post(
 router.post("/login", authRateLimiter, validate(loginSchema), login);
 router.post("/logout", logout);
 router.get("/me", requireAuth, getMe);
+router.patch(
+  "/profile",
+  requireAuth,
+  uploadSingleImage("logo"),
+  validate(updateOrganizationProfileSchema),
+  updateProfile
+);
 
 export default router;

@@ -9,6 +9,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Users,
   X,
 } from "lucide-react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
@@ -37,6 +38,16 @@ const navItems: NavItem[] = [
     label: "Events",
     to: "/dashboard/events",
     icon: Calendar,
+  },
+  {
+    label: "Contacts CRM",
+    to: "/dashboard/contacts",
+    icon: Users,
+  },
+  {
+    label: "Profile",
+    to: "/dashboard/profile",
+    icon: Building2,
   },
 ];
 
@@ -159,9 +170,11 @@ export function DashboardLayout() {
         </nav>
 
         <div className="border-t p-3">
-          <div
+          <Link
+            to="/dashboard/profile"
+            onClick={() => setSidebarOpen(false)}
             className={cn(
-              "flex items-center gap-3 rounded-lg p-2",
+              "flex items-center gap-3 rounded-lg p-2 transition-colors hover:bg-slate-50",
               sidebarCollapsed && "lg:justify-center"
             )}
           >
@@ -187,7 +200,7 @@ export function DashboardLayout() {
                 <p className="truncate text-xs text-slate-500">{user?.email}</p>
               </div>
             )}
-          </div>
+          </Link>
 
           <Button
             variant="ghost"

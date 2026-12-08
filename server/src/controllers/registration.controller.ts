@@ -13,6 +13,7 @@ import { AppError } from "../middleware/errorHandler.js";
 import { Registration } from "../models/Registration.js";
 import { TicketCategory } from "../models/TicketCategory.js";
 import { getStartOfTodayIST } from "../utils/date.js";
+import { buildCsvDocument, formatIstCsvTimestamp } from "../utils/csv.js";
 import { escapeRegex } from "../utils/regex.js";
 import { findOwnedEventOrThrow } from "./event.controller.js";
 
@@ -43,33 +44,6 @@ function buildRegistrationFilter(
   }
 
   return filter;
-}
-
-function escapeCsvCell(value: unknown): string {
-  const raw = Array.isArray(value)
-    ? value.map(String).join("; ")
-    : value === null || value === undefined
-      ? ""
-      : String(value);
-
-  const safeValue = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
-  if (/[",\r\n]/.test(safeValue)) {
-    return `"${safeValue.replace(/"/g, '""')}"`;
-  }
-  return safeValue;
-}
-
-function formatIstCsvTimestamp(date: Date): string {
-  return `${new Intl.DateTimeFormat("en-IN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: true,
-    timeZone: "Asia/Kolkata",
-  }).format(new Date(date))} IST`;
 }
 
 export async function getEventAnalytics(
@@ -274,11 +248,9 @@ export async function exportEventRegistrationsCsv(
       ...customFields.map((field) => field.label),
     ];
 
-    const lines: string[] = [headers.map(escapeCsvCell).join(",")];
-
-    for (const row of rows) {
+    const rowsData = rows.map((row) => {
       const answers = (row.data as Record<string, unknown>) ?? {};
-      const cells: unknown[] = [
+      return [
         row.registrationId,
         row.name,
         row.email,
@@ -287,11 +259,10 @@ export async function exportEventRegistrationsCsv(
         formatIstCsvTimestamp(row.createdAt),
         ...customFields.map((field) => answers[field.id] ?? ""),
       ];
-      lines.push(cells.map(escapeCsvCell).join(","));
-    }
+    });
 
     const safeSlug = event.slug.replace(/[^a-z0-9-]/gi, "-") || "event";
-    const csvContent = `\uFEFF${lines.join("\r\n")}`;
+    const csvContent = buildCsvDocument(headers, rowsData);
 
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader(

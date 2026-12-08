@@ -1,6 +1,12 @@
 import bcrypt from "bcryptjs";
 import type { NextFunction, Request, Response } from "express";
-import type { ApiResponse, AuthOrganization, LoginInput, SignupInput } from "@ems/shared";
+import type {
+  ApiResponse,
+  AuthOrganization,
+  LoginInput,
+  SignupInput,
+  UpdateOrganizationProfileInput,
+} from "@ems/shared";
 import { uploadBufferToCloudinary } from "../config/cloudinary.js";
 import { AppError } from "../middleware/errorHandler.js";
 import { Organization, type IOrganization } from "../models/Organization.js";
@@ -143,4 +149,42 @@ export function getMe(
       organization: serializeOrganization(req.org),
     },
   });
+}
+
+export async function updateProfile(
+  req: Request,
+  res: Response<ApiResponse<{ organization: AuthOrganization }>>,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.org) {
+      throw new AppError("Authentication required", 401);
+    }
+
+    const { name, phone, description } =
+      req.body as UpdateOrganizationProfileInput;
+
+    req.org.name = name.trim();
+    req.org.phone = phone.trim();
+    req.org.description = (description ?? "").trim();
+
+    if (req.file) {
+      const uploaded = await uploadBufferToCloudinary(
+        req.file.buffer,
+        "event-platform/logos"
+      );
+      req.org.logoUrl = uploaded.url;
+    }
+
+    await req.org.save();
+
+    res.status(200).json({
+      success: true,
+      data: {
+        organization: serializeOrganization(req.org),
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, Copy, Mail, Phone, Ticket, User, X } from "lucide-react";
+import { Link } from "react-router-dom";
 import { toast } from "react-toastify";
 import type { EventRegistrationItemDto, FormFieldDto } from "@ems/shared";
 import { Badge } from "@/components/ui/badge";
@@ -136,9 +137,17 @@ export function RegistrationDetailModal({
                 Submitted Form Responses
               </h4>
               {registration.contactId && (
-                <Badge variant="outline" className="text-[11px] text-emerald-700">
-                  Synced to Contacts
-                </Badge>
+                <Link
+                  to={`/dashboard/contacts?contactId=${registration.contactId}`}
+                  onClick={onClose}
+                >
+                  <Badge
+                    variant="outline"
+                    className="cursor-pointer text-[11px] text-emerald-700 hover:bg-emerald-50"
+                  >
+                    View in Contacts CRM
+                  </Badge>
+                </Link>
               )}
             </div>
 

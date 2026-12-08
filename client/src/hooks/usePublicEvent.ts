@@ -1,5 +1,12 @@
-import { useQuery } from "@tanstack/react-query";
-import type { ApiResponse, EventDto, PublicEventResponse } from "@ems/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type {
+  ApiResponse,
+  EventDto,
+  PublicEventResponse,
+  PublicRegisterBodyInput,
+  RegistrationConfirmationDto,
+} from "@ems/shared";
+import { DASHBOARD_STATS_KEY } from "@/hooks/useDashboard";
 import { api } from "@/lib/api";
 
 export function publicEventQueryKey(slug: string) {
@@ -20,6 +27,56 @@ export function usePublicEvent(slug?: string) {
     },
     enabled: Boolean(slug),
     staleTime: 30 * 1000,
+    retry: false,
+  });
+}
+
+export function useRegisterForEvent(slug: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (
+      payload: PublicRegisterBodyInput
+    ): Promise<RegistrationConfirmationDto> => {
+      const { data } = await api.post<
+        ApiResponse<{ registration: RegistrationConfirmationDto }>
+      >(`/public/events/${slug}/register`, payload);
+
+      if (!data.success || !data.data?.registration) {
+        throw new Error(data.error || "Registration failed");
+      }
+
+      return data.data.registration;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: publicEventQueryKey(slug) });
+      queryClient.invalidateQueries({ queryKey: ["events"] });
+      queryClient.invalidateQueries({ queryKey: DASHBOARD_STATS_KEY });
+    },
+  });
+}
+
+export function useRegistrationConfirmation(
+  slug?: string,
+  registrationId?: string,
+  initialData?: RegistrationConfirmationDto
+) {
+  return useQuery({
+    queryKey: ["registrationConfirmation", slug, registrationId],
+    queryFn: async (): Promise<RegistrationConfirmationDto> => {
+      const { data } = await api.get<
+        ApiResponse<{ registration: RegistrationConfirmationDto }>
+      >(`/public/events/${slug}/registrations/${registrationId}`);
+
+      if (!data.success || !data.data?.registration) {
+        throw new Error(data.error || "Registration not found");
+      }
+
+      return data.data.registration;
+    },
+    enabled: Boolean(slug && registrationId),
+    initialData,
+    staleTime: 60 * 1000,
     retry: false,
   });
 }

@@ -1,10 +1,12 @@
+import { useState } from "react";
 import { ArrowLeft, CalendarX2 } from "lucide-react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { EventLandingPage } from "@/components/landing/EventLandingPage";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { usePublicEvent } from "@/hooks/usePublicEvent";
+import { usePublicEvent, useRegisterForEvent } from "@/hooks/usePublicEvent";
+import { getErrorMessage } from "@/lib/api";
 
 function PublicEventSkeleton() {
   return (
@@ -29,7 +31,12 @@ function PublicEventSkeleton() {
 
 export default function PublicEventPage() {
   const { slug } = useParams<{ slug: string }>();
+  const navigate = useNavigate();
   const { data, isLoading, isError } = usePublicEvent(slug);
+  const registerMutation = useRegisterForEvent(slug || "");
+  const [registrationError, setRegistrationError] = useState<string | null>(
+    null
+  );
 
   if (isLoading) {
     return <PublicEventSkeleton />;
@@ -57,8 +64,35 @@ export default function PublicEventPage() {
     );
   }
 
-  const handleRegisterSubmit = async () => {
-    toast.info("Public registration submission activates in Phase 8.");
+  const handleRegisterSubmit = async (payload: {
+    ticketCategoryId?: string;
+    answers: Record<string, unknown>;
+  }) => {
+    if (!slug || !payload.ticketCategoryId) {
+      const msg = "Please select a ticket category";
+      setRegistrationError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    setRegistrationError(null);
+    try {
+      const confirmation = await registerMutation.mutateAsync({
+        ticketCategoryId: payload.ticketCategoryId,
+        answers: payload.answers,
+      });
+      toast.success("Registration confirmed!");
+      navigate(`/event/${slug}/confirmation/${confirmation.registrationId}`, {
+        state: { confirmation },
+      });
+    } catch (error) {
+      const msg = getErrorMessage(
+        error,
+        "Could not complete registration. Please try again."
+      );
+      setRegistrationError(msg);
+      toast.error(msg);
+    }
   };
 
   return (
@@ -66,6 +100,8 @@ export default function PublicEventPage() {
       event={data.event}
       tickets={data.tickets}
       mode="public"
+      isSubmitting={registerMutation.isPending}
+      registrationError={registrationError}
       onRegisterSubmit={handleRegisterSubmit}
     />
   );

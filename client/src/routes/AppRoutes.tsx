@@ -13,6 +13,9 @@ const EventsPage = lazy(() => import("@/pages/EventsPage"));
 const EventWizardPage = lazy(() => import("@/pages/EventWizardPage"));
 const EventPreviewPage = lazy(() => import("@/pages/EventPreviewPage"));
 const PublicEventPage = lazy(() => import("@/pages/PublicEventPage"));
+const RegistrationConfirmationPage = lazy(
+  () => import("@/pages/RegistrationConfirmationPage")
+);
 const NotFoundPage = lazy(() => import("@/pages/NotFoundPage"));
 
 export function AppRoutes() {
@@ -21,6 +24,10 @@ export function AppRoutes() {
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/event/:slug" element={<PublicEventPage />} />
+        <Route
+          path="/event/:slug/confirmation/:registrationId"
+          element={<RegistrationConfirmationPage />}
+        />
 
         <Route element={<GuestOnlyRoute />}>
           <Route path="/login" element={<LoginPage />} />

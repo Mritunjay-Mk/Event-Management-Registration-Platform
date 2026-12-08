@@ -7,6 +7,7 @@ import type {
   EventListItemDto,
   UpdateEventInput,
   UpdateFormFieldsInput,
+  UpdateLandingPageInput,
 } from "@ems/shared";
 import { createDefaultFormFields } from "@ems/shared";
 import { uploadBufferToCloudinary } from "../config/cloudinary.js";
@@ -323,33 +324,37 @@ export async function uploadEventMedia(
 
     const event = await findOwnedEventOrThrow(req.params.id, req.org._id);
 
+    const rawType = req.body?.type ?? req.query.type;
     const mediaType =
-      req.body?.type === "banner" || req.query.type === "banner"
-        ? "banner"
-        : req.body?.type === "logo" || req.query.type === "logo"
-          ? "logo"
-          : null;
+      rawType === "banner" || rawType === "logo" || rawType === "section"
+        ? rawType
+        : null;
 
     if (!mediaType) {
-      throw new AppError("Media type must be 'banner' or 'logo'", 400);
+      throw new AppError(
+        "Media type must be 'banner', 'logo', or 'section'",
+        400
+      );
     }
 
     if (!req.file) {
       throw new AppError("Please select an image file (JPG, PNG, or WebP)", 400);
     }
 
-    const uploaded = await uploadBufferToCloudinary(
-      req.file.buffer,
-      `event-platform/events/${event._id.toString()}`
-    );
+    const folder =
+      mediaType === "section"
+        ? `event-platform/events/${event._id.toString()}/sections`
+        : `event-platform/events/${event._id.toString()}`;
+
+    const uploaded = await uploadBufferToCloudinary(req.file.buffer, folder);
 
     if (mediaType === "banner") {
       event.bannerUrl = uploaded.url;
-    } else {
+      await event.save();
+    } else if (mediaType === "logo") {
       event.logoUrl = uploaded.url;
+      await event.save();
     }
-
-    await event.save();
 
     res.status(200).json({
       success: true,
@@ -386,6 +391,46 @@ export async function updateEventFormFields(
           : [],
       order: index,
     }));
+
+    await event.save();
+
+    res.status(200).json({
+      success: true,
+      data: { event: serializeEvent(event) },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function updateEventLandingPage(
+  req: Request,
+  res: Response<ApiResponse<{ event: EventDto }>>,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.org) {
+      throw new AppError("Authentication required", 401);
+    }
+
+    const event = await findOwnedEventOrThrow(req.params.id, req.org._id);
+    const { landingPage, description } = req.body as UpdateLandingPageInput;
+
+    event.landingPage = {
+      ...landingPage,
+      sections: landingPage.sections.map((section, index) => ({
+        id: section.id,
+        type: section.type,
+        title: section.title,
+        visible: section.visible,
+        order: index,
+        content: section.content ?? {},
+      })),
+    };
+
+    if (description !== undefined) {
+      event.description = description;
+    }
 
     await event.save();
 

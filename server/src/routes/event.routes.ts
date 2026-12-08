@@ -5,6 +5,7 @@ import {
   ticketCategoryInputSchema,
   updateEventSchema,
   updateFormFieldsSchema,
+  updateLandingPageSchema,
   updateTicketCategorySchema,
 } from "@ems/shared";
 import {
@@ -14,6 +15,7 @@ import {
   listEvents,
   updateEvent,
   updateEventFormFields,
+  updateEventLandingPage,
   uploadEventMedia,
 } from "../controllers/event.controller.js";
 import {
@@ -55,6 +57,11 @@ router.patch(
   "/:id/form-fields",
   validate(updateFormFieldsSchema),
   updateEventFormFields
+);
+router.patch(
+  "/:id/landing-page",
+  validate(updateLandingPageSchema),
+  updateEventLandingPage
 );
 
 export default router;

@@ -14,6 +14,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { WizardBasicDetailsStep } from "@/components/wizard/WizardBasicDetailsStep";
 import { WizardFormStep } from "@/components/wizard/WizardFormStep";
+import { WizardLandingStep } from "@/components/wizard/WizardLandingStep";
 import { WizardMediaStep } from "@/components/wizard/WizardMediaStep";
 import { WizardTicketsStep } from "@/components/wizard/WizardTicketsStep";
 import { useCreateEvent, useEvent, useUpdateEvent } from "@/hooks/useEvents";
@@ -205,7 +206,15 @@ export default function EventWizardPage() {
         />
       )}
 
-      {activeStep >= 5 && event && (
+      {activeStep === 5 && event && (
+        <WizardLandingStep
+          event={event}
+          onBack={() => goToStep(4)}
+          onNext={() => goToStep(6)}
+        />
+      )}
+
+      {activeStep >= 6 && event && (
         <Card className="shadow-sm">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-lg">
@@ -255,8 +264,8 @@ export default function EventWizardPage() {
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <Button variant="outline" onClick={() => goToStep(4)}>
-                Back to Form Builder
+              <Button variant="outline" onClick={() => goToStep(5)}>
+                Back to Landing Page
               </Button>
               <Button asChild>
                 <Link to="/dashboard/events">Back to Events List</Link>

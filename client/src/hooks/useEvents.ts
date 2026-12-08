@@ -7,6 +7,7 @@ import type {
   EventListItemDto,
   FormFieldDto,
   UpdateEventInput,
+  UpdateLandingPageInput,
 } from "@ems/shared";
 import { DASHBOARD_STATS_KEY } from "@/hooks/useDashboard";
 import { api, getErrorMessage } from "@/lib/api";
@@ -172,6 +173,59 @@ export function useUpdateFormFields(id: string) {
     },
     onError: (error) => {
       toast.error(getErrorMessage(error, "Could not save registration form"));
+    },
+  });
+}
+
+export function useUploadSectionImage(id: string) {
+  return useMutation({
+    mutationFn: async (file: File): Promise<string> => {
+      const formData = new FormData();
+      formData.append("type", "section");
+      formData.append("image", file);
+
+      const { data } = await api.post<ApiResponse<{ event: EventDto; url: string }>>(
+        `/events/${id}/media`,
+        formData,
+        {
+          headers: { "Content-Type": "multipart/form-data" },
+        }
+      );
+      if (!data.success || !data.data) {
+        throw new Error(data.error || "Failed to upload section image");
+      }
+      return data.data.url;
+    },
+    onSuccess: () => {
+      toast.success("Image uploaded");
+    },
+    onError: (error) => {
+      toast.error(getErrorMessage(error, "Could not upload image"));
+    },
+  });
+}
+
+export function useUpdateLandingPage(id: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (payload: UpdateLandingPageInput): Promise<EventDto> => {
+      const { data } = await api.patch<ApiResponse<{ event: EventDto }>>(
+        `/events/${id}/landing-page`,
+        payload
+      );
+      if (!data.success || !data.data) {
+        throw new Error(data.error || "Failed to save landing page");
+      }
+      return data.data.event;
+    },
+    onSuccess: (event) => {
+      queryClient.setQueryData(eventQueryKey(event.id), event);
+      void queryClient.invalidateQueries({ queryKey: ["events"] });
+      toast.success("Landing page saved");
+    },
+    onError: (error) => {
+      toast.error(getErrorMessage(error, "Could not save landing page"));
     },
   });
 }

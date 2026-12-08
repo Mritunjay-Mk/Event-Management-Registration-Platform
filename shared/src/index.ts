@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export * from "./auth.schema.js";
 export * from "./dashboard.schema.js";
+export * from "./event.schema.js";
 
 export interface ApiResponse<T = unknown> {
   success: boolean;

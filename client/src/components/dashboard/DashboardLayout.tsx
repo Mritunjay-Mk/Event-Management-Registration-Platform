@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import {
   Building2,
+  Calendar,
   CalendarDays,
   LayoutDashboard,
   LogOut,
@@ -11,7 +12,6 @@ import {
   X,
 } from "lucide-react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
-import { toast } from "react-toastify";
 import { getOptimizedImageUrl } from "@ems/shared";
 import { Button } from "@/components/ui/button";
 import { useLogout } from "@/hooks/useAuth";
@@ -32,6 +32,11 @@ const navItems: NavItem[] = [
     to: "/dashboard",
     icon: LayoutDashboard,
     end: true,
+  },
+  {
+    label: "Events",
+    to: "/dashboard/events",
+    icon: Calendar,
   },
 ];
 
@@ -66,7 +71,7 @@ export function DashboardLayout() {
   };
 
   const handleQuickCreate = () => {
-    toast.info("Event creation wizard unlocks in the next phase.");
+    navigate("/dashboard/events/new");
   };
 
   return (

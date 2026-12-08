@@ -12,7 +12,7 @@ import {
   Users,
   Video,
 } from "lucide-react";
-import { toast } from "react-toastify";
+import { Link, useNavigate } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -95,11 +95,12 @@ const STATUS_BADGE_CLASS: Record<string, string> = {
 
 export default function DashboardPage() {
   const user = useAuthStore((state) => state.user);
+  const navigate = useNavigate();
   const { data, isLoading, isError, error, refetch, isFetching } =
     useDashboardStats();
 
   const handleCreateEventClick = () => {
-    toast.info("Event creation wizard unlocks in the next phase.");
+    navigate("/dashboard/events/new");
   };
 
   if (isLoading) {
@@ -241,9 +242,12 @@ export default function DashboardPage() {
                   >
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <p className="truncate text-sm font-medium text-slate-900">
+                        <Link
+                          to={`/dashboard/events/${event.id}/wizard`}
+                          className="truncate text-sm font-medium text-slate-900 hover:text-primary hover:underline"
+                        >
                           {event.name}
-                        </p>
+                        </Link>
                         <Badge
                           variant="outline"
                           className={`capitalize text-[11px] ${

@@ -1,0 +1,175 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "react-toastify";
+import type {
+  ApiResponse,
+  EventBasicDetailsInput,
+  EventDto,
+  EventListItemDto,
+  UpdateEventInput,
+} from "@ems/shared";
+import { DASHBOARD_STATS_KEY } from "@/hooks/useDashboard";
+import { api, getErrorMessage } from "@/lib/api";
+
+export interface EventFilters {
+  status?: string;
+  search?: string;
+}
+
+export function eventQueryKey(id: string) {
+  return ["event", id] as const;
+}
+
+export function useEvents(filters: EventFilters = {}) {
+  return useQuery({
+    queryKey: ["events", filters],
+    queryFn: async (): Promise<EventListItemDto[]> => {
+      const params: Record<string, string> = {};
+      if (filters.status && filters.status !== "all") params.status = filters.status;
+      if (filters.search?.trim()) params.search = filters.search.trim();
+
+      const { data } = await api.get<ApiResponse<{ events: EventListItemDto[] }>>(
+        "/events",
+        { params }
+      );
+      if (!data.success || !data.data) {
+        throw new Error(data.error || "Failed to fetch events");
+      }
+      return data.data.events;
+    },
+    staleTime: 60 * 1000,
+  });
+}
+
+export function useEvent(id?: string) {
+  return useQuery({
+    queryKey: ["event", id],
+    queryFn: async (): Promise<EventDto> => {
+      const { data } = await api.get<ApiResponse<{ event: EventDto }>>(
+        `/events/${id}`
+      );
+      if (!data.success || !data.data) {
+        throw new Error(data.error || "Failed to fetch event");
+      }
+      return data.data.event;
+    },
+    enabled: Boolean(id),
+    staleTime: 60 * 1000,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function useCreateEvent() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (values: EventBasicDetailsInput): Promise<EventDto> => {
+      const { data } = await api.post<ApiResponse<{ event: EventDto }>>(
+        "/events",
+        values
+      );
+      if (!data.success || !data.data) {
+        throw new Error(data.error || "Failed to create event");
+      }
+      return data.data.event;
+    },
+    onSuccess: (event) => {
+      queryClient.setQueryData(eventQueryKey(event.id), event);
+      void queryClient.invalidateQueries({ queryKey: ["events"] });
+      void queryClient.invalidateQueries({ queryKey: DASHBOARD_STATS_KEY });
+      toast.success("Draft event saved");
+    },
+    onError: (error) => {
+      toast.error(getErrorMessage(error, "Could not create event"));
+    },
+  });
+}
+
+export function useUpdateEvent(id: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (values: UpdateEventInput): Promise<EventDto> => {
+      const { data } = await api.patch<ApiResponse<{ event: EventDto }>>(
+        `/events/${id}`,
+        values
+      );
+      if (!data.success || !data.data) {
+        throw new Error(data.error || "Failed to update event");
+      }
+      return data.data.event;
+    },
+    onSuccess: (event) => {
+      queryClient.setQueryData(eventQueryKey(event.id), event);
+      void queryClient.invalidateQueries({ queryKey: ["events"] });
+      void queryClient.invalidateQueries({ queryKey: DASHBOARD_STATS_KEY });
+      toast.success("Event details saved");
+    },
+    onError: (error) => {
+      toast.error(getErrorMessage(error, "Could not update event"));
+    },
+  });
+}
+
+export function useUploadEventMedia(id: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({
+      file,
+      type,
+    }: {
+      file: File;
+      type: "banner" | "logo";
+    }): Promise<EventDto> => {
+      const formData = new FormData();
+      formData.append("type", type);
+      formData.append("image", file);
+
+      const { data } = await api.post<ApiResponse<{ event: EventDto; url: string }>>(
+        `/events/${id}/media`,
+        formData,
+        {
+          headers: { "Content-Type": "multipart/form-data" },
+        }
+      );
+      if (!data.success || !data.data) {
+        throw new Error(data.error || "Failed to upload image");
+      }
+      return data.data.event;
+    },
+    onSuccess: (event, variables) => {
+      queryClient.setQueryData(eventQueryKey(event.id), event);
+      void queryClient.invalidateQueries({ queryKey: ["events"] });
+      toast.success(
+        variables.type === "banner" ? "Banner uploaded" : "Event logo uploaded"
+      );
+    },
+    onError: (error) => {
+      toast.error(getErrorMessage(error, "Could not upload media"));
+    },
+  });
+}
+
+export function useDeleteEvent() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { data } = await api.delete<ApiResponse<{ message: string }>>(
+        `/events/${id}`
+      );
+      if (!data.success) {
+        throw new Error(data.error || "Failed to delete event");
+      }
+    },
+    onSuccess: (_data, id) => {
+      queryClient.removeQueries({ queryKey: eventQueryKey(id) });
+      void queryClient.invalidateQueries({ queryKey: ["events"] });
+      void queryClient.invalidateQueries({ queryKey: DASHBOARD_STATS_KEY });
+      toast.success("Event deleted");
+    },
+    onError: (error) => {
+      toast.error(getErrorMessage(error, "Could not delete event"));
+    },
+  });
+}

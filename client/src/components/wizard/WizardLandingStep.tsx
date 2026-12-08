@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -21,6 +21,7 @@ import {
   updateLandingPageSchema,
   type EventDto,
 } from "@ems/shared";
+import LazyColorPicker from "@/components/builder/LazyColorPicker";
 import { SectionContentEditor } from "@/components/builder/SectionContentEditor";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -37,10 +38,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { useUpdateLandingPage } from "@/hooks/useEvents";
 import { useLandingBuilderStore } from "@/stores/landingBuilderStore";
-
-const LazyColorPicker = lazy(
-  () => import("@/components/builder/LazyColorPicker")
-);
 
 interface WizardLandingStepProps {
   event: EventDto;
@@ -251,25 +248,21 @@ export function WizardLandingStep({
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
-                <Suspense fallback={<Skeleton className="h-20 w-full" />}>
-                  <LazyColorPicker
-                    id="primary-color"
-                    label="Primary Color"
-                    value={landingPage.theme.primaryColor}
-                    swatches={PRIMARY_SWATCHES}
-                    onChange={(hex) => setTheme({ primaryColor: hex })}
-                  />
-                </Suspense>
+                <LazyColorPicker
+                  id="primary-color"
+                  label="Primary Color"
+                  value={landingPage.theme.primaryColor}
+                  swatches={PRIMARY_SWATCHES}
+                  onChange={(hex) => setTheme({ primaryColor: hex })}
+                />
 
-                <Suspense fallback={<Skeleton className="h-20 w-full" />}>
-                  <LazyColorPicker
-                    id="bg-color"
-                    label="Background Color"
-                    value={landingPage.theme.bgColor}
-                    swatches={BG_SWATCHES}
-                    onChange={(hex) => setTheme({ bgColor: hex })}
-                  />
-                </Suspense>
+                <LazyColorPicker
+                  id="bg-color"
+                  label="Background Color"
+                  value={landingPage.theme.bgColor}
+                  swatches={BG_SWATCHES}
+                  onChange={(hex) => setTheme({ bgColor: hex })}
+                />
               </div>
             </div>
 

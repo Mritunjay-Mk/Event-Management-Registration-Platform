@@ -13,6 +13,10 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
       "@ems/shared": path.resolve(__dirname, "../shared/src/index.ts"),
     },
+    dedupe: ["react", "react-dom", "react-router-dom"],
+  },
+  optimizeDeps: {
+    include: ["react-colorful", "recharts"],
   },
   server: {
     port: 5173,

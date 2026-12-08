@@ -10,6 +10,7 @@ import {
   Upload,
 } from "lucide-react";
 import { useForm } from "react-hook-form";
+import { Link } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
   getOptimizedImageUrl,
@@ -27,8 +28,9 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { useUpdateProfile } from "@/hooks/useAuth";
+import { useAuthMe, useUpdateProfile } from "@/hooks/useAuth";
 import { formatIstDateTime } from "@/lib/date";
 import { useAuthStore } from "@/stores/authStore";
 
@@ -41,7 +43,9 @@ const ALLOWED_MIME_TYPES = new Set([
 ]);
 
 export default function OrganizationProfilePage() {
-  const user = useAuthStore((state) => state.user);
+  const storeUser = useAuthStore((state) => state.user);
+  const { data: queryUser, isLoading } = useAuthMe();
+  const user = storeUser ?? queryUser ?? null;
   const updateProfileMutation = useUpdateProfile();
 
   const [logoFile, setLogoFile] = useState<File | null>(null);
@@ -108,8 +112,37 @@ export default function OrganizationProfilePage() {
     }
   };
 
+  if (isLoading && !user) {
+    return (
+      <div className="space-y-6">
+        <div className="space-y-2">
+          <Skeleton className="h-8 w-56" />
+          <Skeleton className="h-4 w-80" />
+        </div>
+        <div className="grid gap-6 lg:grid-cols-3">
+          <Skeleton className="h-80 w-full rounded-xl" />
+          <Skeleton className="h-80 w-full rounded-xl lg:col-span-2" />
+        </div>
+      </div>
+    );
+  }
+
   if (!user) {
-    return null;
+    return (
+      <Card className="mx-auto max-w-md shadow-sm">
+        <CardHeader>
+          <CardTitle className="text-base">Organization session unavailable</CardTitle>
+          <CardDescription>
+            Please sign in again to manage your organization profile.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Button asChild size="sm">
+            <Link to="/login">Go to Sign In</Link>
+          </Button>
+        </CardContent>
+      </Card>
+    );
   }
 
   const displayedLogo =

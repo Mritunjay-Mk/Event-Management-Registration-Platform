@@ -8,13 +8,14 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
-  Plus,
+  Settings,
   ShieldCheck,
   Users,
   X,
 } from "lucide-react";
-import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { getOptimizedImageUrl } from "@ems/shared";
+import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import { Button } from "@/components/ui/button";
 import { useLogout } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
@@ -45,12 +46,22 @@ const navItems: NavItem[] = [
     to: "/dashboard/contacts",
     icon: Users,
   },
-  {
-    label: "Profile",
-    to: "/dashboard/profile",
-    icon: Building2,
-  },
 ];
+
+function SidebarTooltip({ label, show }: { label: string; show: boolean }) {
+  if (!show) return null;
+  return (
+    <span
+      aria-hidden="true"
+      className="pointer-events-none absolute left-full top-1/2 z-50 ml-3 hidden -translate-y-1/2 lg:block"
+    >
+      <span className="invisible relative flex -translate-x-1 items-center whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-medium leading-none text-white opacity-0 shadow-lg shadow-slate-900/15 ring-1 ring-white/10 transition-all duration-150 ease-out group-hover:visible group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:visible group-focus-visible:translate-x-0 group-focus-visible:opacity-100">
+        <span className="absolute -left-1 top-1/2 h-2 w-2 -translate-y-1/2 rotate-45 bg-slate-900" />
+        {label}
+      </span>
+    </span>
+  );
+}
 
 export function DashboardLayout() {
   const user = useAuthStore((state) => state.user);
@@ -82,10 +93,6 @@ export function DashboardLayout() {
     }
   };
 
-  const handleQuickCreate = () => {
-    navigate("/dashboard/events/new");
-  };
-
   return (
     <div className="flex min-h-screen bg-slate-50/70">
       {sidebarOpen && (
@@ -104,21 +111,27 @@ export function DashboardLayout() {
           sidebarCollapsed ? "lg:w-[72px]" : "w-64"
         )}
       >
-        <div className="flex h-16 items-center justify-between border-b px-4">
-          <Link
+        <div
+          className={cn(
+            "flex h-16 items-center justify-between border-b px-4",
+            sidebarCollapsed && "lg:justify-center lg:px-2"
+          )}
+        >
+          <NavLink
             to="/dashboard"
-            className="flex items-center gap-2.5 overflow-hidden"
+            className={cn(
+              "flex items-center gap-2.5 overflow-hidden",
+              sidebarCollapsed && "lg:hidden"
+            )}
             onClick={() => setSidebarOpen(false)}
           >
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
               <CalendarDays className="h-4 w-4" />
             </div>
-            {!sidebarCollapsed && (
-              <span className="truncate text-base font-semibold tracking-tight text-slate-900">
-                EventCraft
-              </span>
-            )}
-          </Link>
+            <span className="truncate text-base font-semibold tracking-tight text-slate-900">
+              EventCraft
+            </span>
+          </NavLink>
 
           <button
             type="button"
@@ -132,7 +145,7 @@ export function DashboardLayout() {
           <button
             type="button"
             onClick={toggleSidebarCollapsed}
-            className="hidden rounded-md p-1.5 text-slate-500 hover:bg-slate-100 lg:inline-flex"
+            className="group relative hidden rounded-md p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 lg:inline-flex"
             aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
           >
             {sidebarCollapsed ? (
@@ -140,6 +153,7 @@ export function DashboardLayout() {
             ) : (
               <PanelLeftClose className="h-4 w-4" />
             )}
+            <SidebarTooltip label="Expand sidebar" show={sidebarCollapsed} />
           </button>
         </div>
 
@@ -162,32 +176,39 @@ export function DashboardLayout() {
                 to={item.to}
                 end={item.end}
                 onClick={() => setSidebarOpen(false)}
+                aria-label={sidebarCollapsed ? item.label : undefined}
                 className={({ isActive }) =>
                   cn(
-                    "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                    "group relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                     isActive
                       ? "bg-accent text-accent-foreground"
                       : "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
                     sidebarCollapsed && "lg:justify-center lg:px-2"
                   )
                 }
-                title={sidebarCollapsed ? item.label : undefined}
               >
                 <Icon className="h-4 w-4 shrink-0" />
                 {!sidebarCollapsed && <span>{item.label}</span>}
+                <SidebarTooltip label={item.label} show={sidebarCollapsed} />
               </NavLink>
             );
           })}
         </nav>
 
         <div className="border-t p-3">
-          <Link
+          <NavLink
             to="/dashboard/profile"
             onClick={() => setSidebarOpen(false)}
-            className={cn(
-              "flex items-center gap-3 rounded-lg p-2 transition-colors hover:bg-slate-50",
-              sidebarCollapsed && "lg:justify-center"
-            )}
+            aria-label="Organization Profile"
+            className={({ isActive }) =>
+              cn(
+                "group relative flex items-center gap-3 rounded-lg p-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                isActive
+                  ? "bg-accent text-accent-foreground"
+                  : "hover:bg-slate-100",
+                sidebarCollapsed && "lg:justify-center"
+              )
+            }
           >
             <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-slate-50 text-slate-500">
               {user?.logoUrl ? (
@@ -204,14 +225,18 @@ export function DashboardLayout() {
               )}
             </div>
             {!sidebarCollapsed && (
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-slate-900">
-                  {user?.name}
-                </p>
-                <p className="truncate text-xs text-slate-500">{user?.email}</p>
-              </div>
+              <>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-slate-900">
+                    {user?.name}
+                  </p>
+                  <p className="truncate text-xs text-slate-500">{user?.email}</p>
+                </div>
+                <Settings className="h-4 w-4 shrink-0 text-slate-400 transition-colors group-hover:text-slate-700" />
+              </>
             )}
-          </Link>
+            <SidebarTooltip label="Organization Profile" show={sidebarCollapsed} />
+          </NavLink>
 
           <Button
             variant="ghost"
@@ -219,16 +244,16 @@ export function DashboardLayout() {
             onClick={() => void handleLogout()}
             disabled={logoutMutation.isPending}
             className={cn(
-              "mt-1 w-full justify-start text-slate-600 hover:text-slate-900",
+              "group relative mt-1 w-full justify-start text-slate-600 hover:text-slate-900",
               sidebarCollapsed && "lg:justify-center lg:px-2"
             )}
             aria-label="Sign out"
-            title={sidebarCollapsed ? "Sign out" : undefined}
           >
             <LogOut className="h-4 w-4 shrink-0" />
             {!sidebarCollapsed && (
               <span>{logoutMutation.isPending ? "Signing out..." : "Sign out"}</span>
             )}
+            <SidebarTooltip label="Sign out" show={sidebarCollapsed} />
           </Button>
         </div>
       </aside>
@@ -251,17 +276,12 @@ export function DashboardLayout() {
               </h1>
             </div>
           </div>
-
-          <div className="flex items-center gap-2">
-            <Button size="sm" onClick={handleQuickCreate}>
-              <Plus className="h-4 w-4" />
-              Create Event
-            </Button>
-          </div>
         </header>
 
         <main className="mx-auto w-full max-w-6xl flex-1 p-4 sm:p-6 lg:p-8">
-          <Outlet />
+          <ErrorBoundary>
+            <Outlet />
+          </ErrorBoundary>
         </main>
       </div>
     </div>

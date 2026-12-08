@@ -1,8 +1,13 @@
+import mongoose from "mongoose";
 import app from "./app.js";
 import { connectDB } from "./config/db.js";
 import { env } from "./config/env.js";
 
 async function startServer(): Promise<void> {
+  if (env.NODE_ENV === "production" && !env.JWT_SECRET) {
+    throw new Error("JWT_SECRET is required in production");
+  }
+
   await connectDB();
 
   const server = app.listen(env.PORT, () => {
@@ -12,7 +17,12 @@ async function startServer(): Promise<void> {
   const shutdown = (signal: string) => {
     console.log(`[server] Received ${signal}. Shutting down gracefully...`);
     server.close(() => {
-      process.exit(0);
+      void mongoose
+        .disconnect()
+        .catch(() => undefined)
+        .finally(() => {
+          process.exit(0);
+        });
     });
   };
 

@@ -88,7 +88,9 @@ export function DynamicRegistrationForm({
   const handleFormSubmit = async (values: Record<string, unknown>) => {
     const { ticketCategoryId, ...answers } = values;
     if (mode === "preview" && !onSubmitValues) {
-      toast.success("Form inputs passed all validation rules.");
+      toast.success(
+        "Preview mode: all form inputs are valid (no registration submitted)."
+      );
       return;
     }
     if (onSubmitValues) {
@@ -276,8 +278,7 @@ export function DynamicRegistrationForm({
 
       <Button type="submit" className="w-full" disabled={isSubmitting}>
         {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
-        {submitLabel ??
-          (mode === "preview" ? "Test Form Validation" : "Complete Registration")}
+        {submitLabel ?? "Complete Registration"}
       </Button>
     </form>
   );

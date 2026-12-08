@@ -10,6 +10,7 @@ const LoginPage = lazy(() => import("@/pages/LoginPage"));
 const SignupPage = lazy(() => import("@/pages/SignupPage"));
 const DashboardPage = lazy(() => import("@/pages/DashboardPage"));
 const EventsPage = lazy(() => import("@/pages/EventsPage"));
+const EventDetailPage = lazy(() => import("@/pages/EventDetailPage"));
 const EventWizardPage = lazy(() => import("@/pages/EventWizardPage"));
 const EventPreviewPage = lazy(() => import("@/pages/EventPreviewPage"));
 const PublicEventPage = lazy(() => import("@/pages/PublicEventPage"));
@@ -43,6 +44,7 @@ export function AppRoutes() {
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/dashboard/events" element={<EventsPage />} />
             <Route path="/dashboard/events/new" element={<EventWizardPage />} />
+            <Route path="/dashboard/events/:id" element={<EventDetailPage />} />
             <Route
               path="/dashboard/events/:id/wizard"
               element={<EventWizardPage />}

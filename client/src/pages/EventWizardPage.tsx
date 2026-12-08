@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { ArrowLeft, Check } from "lucide-react";
+import { ArrowLeft, BarChart3, Check } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { EventBasicDetailsInput } from "@ems/shared";
 import { Badge } from "@/components/ui/badge";
@@ -127,6 +127,15 @@ export default function EventWizardPage() {
             )}
           </div>
         </div>
+
+        {event && (
+          <Button asChild variant="outline" size="sm">
+            <Link to={`/dashboard/events/${event.id}`}>
+              <BarChart3 className="h-4 w-4" />
+              Event Dashboard
+            </Link>
+          </Button>
+        )}
       </div>
 
       <nav

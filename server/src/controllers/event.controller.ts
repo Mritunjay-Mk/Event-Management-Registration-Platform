@@ -17,6 +17,7 @@ import { Event, type IEvent } from "../models/Event.js";
 import { Registration } from "../models/Registration.js";
 import { TicketCategory } from "../models/TicketCategory.js";
 import { generateUniqueEventSlug } from "../services/slug.js";
+import { escapeRegex } from "../utils/regex.js";
 
 export function serializeEvent(event: IEvent): EventDto {
   return {
@@ -159,7 +160,7 @@ export async function listEvents(
 
     const search = req.query.search;
     if (typeof search === "string" && search.trim()) {
-      const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const escaped = escapeRegex(search.trim());
       filter.$or = [
         { name: { $regex: escaped, $options: "i" } },
         { category: { $regex: escaped, $options: "i" } },

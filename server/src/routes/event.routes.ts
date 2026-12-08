@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   eventBasicDetailsSchema,
   eventRegistrationSettingsSchema,
+  eventRegistrationsQuerySchema,
   eventStatusActionSchema,
   ticketCategoryInputSchema,
   updateEventSchema,
@@ -27,6 +28,11 @@ import {
   updateRegistrationSettings,
   updateTicket,
 } from "../controllers/ticket.controller.js";
+import {
+  exportEventRegistrationsCsv,
+  getEventAnalytics,
+  listEventRegistrations,
+} from "../controllers/registration.controller.js";
 import { requireAuth } from "../middleware/requireAuth.js";
 import { uploadSingleImage } from "../middleware/upload.js";
 import { validate } from "../middleware/validate.js";
@@ -69,6 +75,18 @@ router.patch(
   "/:id/status",
   validate(eventStatusActionSchema),
   updateEventStatus
+);
+
+router.get("/:id/analytics", getEventAnalytics);
+router.get(
+  "/:id/registrations",
+  validate(eventRegistrationsQuerySchema, "query"),
+  listEventRegistrations
+);
+router.get(
+  "/:id/registrations/export",
+  validate(eventRegistrationsQuerySchema, "query"),
+  exportEventRegistrationsCsv
 );
 
 export default router;

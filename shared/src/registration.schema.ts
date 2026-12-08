@@ -30,3 +30,60 @@ export interface RegistrationConfirmationDto {
     organizer: EventOrganizerDto;
   };
 }
+
+export const eventRegistrationsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  search: z.string().trim().max(100).optional().default(""),
+  ticketCategoryId: z.string().trim().optional().default(""),
+});
+
+export type EventRegistrationsQuery = z.infer<typeof eventRegistrationsQuerySchema>;
+
+export interface EventRegistrationItemDto {
+  id: string;
+  registrationId: string;
+  ticketCategoryId: string;
+  ticketCategoryName: string;
+  name: string;
+  email: string;
+  phone: string;
+  contactId: string | null;
+  data: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface EventRegistrationsResponse {
+  registrations: EventRegistrationItemDto[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface EventTicketBreakdownItem {
+  id: string;
+  name: string;
+  quantity: number;
+  registeredCount: number;
+  remainingSeats: number;
+  fillPercent: number;
+}
+
+export interface EventDailyRegistrationPoint {
+  date: string;
+  count: number;
+}
+
+export interface EventAnalyticsDto {
+  totalRegistrations: number;
+  totalCapacity: number;
+  remainingSeats: number;
+  fillRatePercent: number;
+  todayRegistrations: number;
+  uniqueTicketTiers: number;
+  ticketBreakdown: EventTicketBreakdownItem[];
+  dailyTrend: EventDailyRegistrationPoint[];
+}

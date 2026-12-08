@@ -243,7 +243,7 @@ export default function DashboardPage() {
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <Link
-                          to={`/dashboard/events/${event.id}/wizard`}
+                          to={`/dashboard/events/${event.id}`}
                           className="truncate text-sm font-medium text-slate-900 hover:text-primary hover:underline"
                         >
                           {event.name}
@@ -333,7 +333,13 @@ export default function DashboardPage() {
                       </div>
                       <p className="truncate text-xs text-slate-500">{reg.email}</p>
                       <p className="truncate text-xs text-slate-500">
-                        Event: <span className="text-slate-700">{reg.eventName}</span>
+                        Event:{" "}
+                        <Link
+                          to={`/dashboard/events/${reg.eventId}`}
+                          className="text-slate-700 hover:text-primary hover:underline"
+                        >
+                          {reg.eventName}
+                        </Link>
                       </p>
                     </div>
 

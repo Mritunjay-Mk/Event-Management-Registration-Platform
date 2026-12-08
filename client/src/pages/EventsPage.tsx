@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  BarChart3,
   Calendar,
   CalendarPlus,
   Edit3,
@@ -213,7 +214,14 @@ export default function EventsPage() {
                 <CardDescription className="text-xs font-medium text-primary">
                   {event.category}
                 </CardDescription>
-                <CardTitle className="line-clamp-1 text-base">{event.name}</CardTitle>
+                <CardTitle className="line-clamp-1 text-base">
+                  <Link
+                    to={`/dashboard/events/${event.id}`}
+                    className="hover:text-primary hover:underline"
+                  >
+                    {event.name}
+                  </Link>
+                </CardTitle>
               </CardHeader>
 
               <CardContent className="flex flex-1 flex-col justify-between space-y-4">
@@ -245,9 +253,14 @@ export default function EventsPage() {
 
                 <div className="flex items-center gap-1.5 border-t pt-3">
                   <Button asChild size="sm" variant="outline" className="flex-1">
-                    <Link to={`/dashboard/events/${event.id}/wizard`}>
-                      <Edit3 className="h-3.5 w-3.5" />
-                      Edit
+                    <Link to={`/dashboard/events/${event.id}`}>
+                      <BarChart3 className="h-3.5 w-3.5" />
+                      Manage
+                    </Link>
+                  </Button>
+                  <Button asChild size="sm" variant="ghost" aria-label={`Edit ${event.name}`}>
+                    <Link to={`/dashboard/events/${event.id}/wizard`} title="Edit Wizard">
+                      <Edit3 className="h-4 w-4" />
                     </Link>
                   </Button>
                   <Button asChild size="sm" variant="ghost" aria-label={`Preview ${event.name}`}>

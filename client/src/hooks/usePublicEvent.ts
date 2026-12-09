@@ -70,9 +70,11 @@ export function useRegisterForEvent(slug: string) {
       return data.data.registration;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: publicEventQueryKey(slug) });
-      queryClient.invalidateQueries({ queryKey: ["events"] });
-      queryClient.invalidateQueries({ queryKey: DASHBOARD_STATS_KEY });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: publicEventQueryKey(slug) }),
+        queryClient.invalidateQueries({ queryKey: ["events"] }),
+        queryClient.invalidateQueries({ queryKey: DASHBOARD_STATS_KEY }),
+      ]);
     },
   });
 }

@@ -185,8 +185,7 @@ export default function EventDetailPage() {
   };
 
   const handleRefresh = () => {
-    void refetchAnalytics();
-    void refetchRegistrations();
+    void Promise.all([refetchAnalytics(), refetchRegistrations()]);
   };
 
   const handleToggleRegistrations = () => {

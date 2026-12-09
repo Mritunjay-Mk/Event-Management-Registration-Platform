@@ -316,32 +316,34 @@ export async function registerForPublicEvent(
       throw error;
     }
 
-    try {
-      const contact = await upsertContactFromRegistration({
-        orgId: event.orgId,
-        eventId: event._id,
-        name: attendeeName,
-        email: attendeeEmail,
-        phone: attendeePhone,
-      });
-      await Registration.updateOne(
-        { _id: registration._id },
-        { $set: { contactId: contact._id } }
-      );
-    } catch (crmError) {
-      console.error("[registration] CRM contact upsert failed:", crmError);
-    }
-
     const confirmation = buildRegistrationConfirmationDto(
       registration,
       publicEvent,
       claimedTicket.name
     );
 
-    try {
-      await sendRegistrationConfirmationEmail(confirmation);
-    } catch (emailError) {
-      console.error("[registration] Confirmation email failed:", emailError);
+    const [crmResult, emailResult] = await Promise.allSettled([
+      (async () => {
+        const contact = await upsertContactFromRegistration({
+          orgId: event.orgId,
+          eventId: event._id,
+          name: attendeeName,
+          email: attendeeEmail,
+          phone: attendeePhone,
+        });
+        await Registration.updateOne(
+          { _id: registration._id },
+          { $set: { contactId: contact._id } }
+        );
+      })(),
+      sendRegistrationConfirmationEmail(confirmation),
+    ]);
+
+    if (crmResult.status === "rejected") {
+      console.error("[registration] CRM contact upsert failed:", crmResult.reason);
+    }
+    if (emailResult.status === "rejected") {
+      console.error("[registration] Confirmation email failed:", emailResult.reason);
     }
 
     res.status(201).json({

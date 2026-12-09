@@ -49,11 +49,19 @@ export function errorHandler(
     return;
   }
 
-  if (err instanceof ZodError) {
+  if (
+    err instanceof ZodError ||
+    (typeof err === "object" &&
+      err !== null &&
+      "issues" in err &&
+      Array.isArray((err as { issues?: unknown }).issues) &&
+      typeof (err as { flatten?: unknown }).flatten === "function")
+  ) {
+    const zodErr = err as ZodError;
     res.status(400).json({
       success: false,
-      error: "Validation failed",
-      details: err.flatten().fieldErrors,
+      error: zodErr.issues[0]?.message || "Validation failed",
+      details: zodErr.flatten().fieldErrors,
     });
     return;
   }

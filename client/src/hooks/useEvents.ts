@@ -12,6 +12,7 @@ import type {
   EventsListResponse,
   EventStatusAction,
   FormFieldDto,
+  TicketCategoryDto,
   UpdateEventInput,
   UpdateLandingPageInput,
 } from "@ems/shared";
@@ -72,6 +73,41 @@ export function useEvent(id?: string) {
   });
 }
 
+export function useEventWithTickets(id?: string) {
+  return useQuery({
+    queryKey: ["eventPreview", id],
+    queryFn: async (): Promise<{
+      event: EventDto;
+      tickets: TicketCategoryDto[];
+    }> => {
+      const [eventRes, ticketsRes] = await api.all([
+        api.get<ApiResponse<{ event: EventDto }>>(`/events/${id}`),
+        api.get<ApiResponse<{ tickets: TicketCategoryDto[] }>>(
+          `/events/${id}/tickets`
+        ),
+      ]);
+
+      if (!eventRes.data.success || !eventRes.data.data?.event) {
+        throw new Error(eventRes.data.error || "Failed to fetch event");
+      }
+
+      if (!ticketsRes.data.success || !ticketsRes.data.data) {
+        throw new Error(
+          ticketsRes.data.error || "Failed to fetch ticket categories"
+        );
+      }
+
+      return {
+        event: eventRes.data.data.event,
+        tickets: ticketsRes.data.data.tickets,
+      };
+    },
+    enabled: Boolean(id),
+    staleTime: 60 * 1000,
+    refetchOnWindowFocus: false,
+  });
+}
+
 export function useCreateEvent() {
   const queryClient = useQueryClient();
 
@@ -88,8 +124,10 @@ export function useCreateEvent() {
     },
     onSuccess: (event) => {
       queryClient.setQueryData(eventQueryKey(event.id), event);
-      void queryClient.invalidateQueries({ queryKey: ["events"] });
-      void queryClient.invalidateQueries({ queryKey: DASHBOARD_STATS_KEY });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["events"] }),
+        queryClient.invalidateQueries({ queryKey: DASHBOARD_STATS_KEY }),
+      ]);
       toast.success("Draft event saved");
     },
     onError: (error) => {
@@ -114,8 +152,11 @@ export function useUpdateEvent(id: string) {
     },
     onSuccess: (event) => {
       queryClient.setQueryData(eventQueryKey(event.id), event);
-      void queryClient.invalidateQueries({ queryKey: ["events"] });
-      void queryClient.invalidateQueries({ queryKey: DASHBOARD_STATS_KEY });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["events"] }),
+        queryClient.invalidateQueries({ queryKey: ["eventPreview", event.id] }),
+        queryClient.invalidateQueries({ queryKey: DASHBOARD_STATS_KEY }),
+      ]);
       toast.success("Event details saved");
     },
     onError: (error) => {
@@ -150,7 +191,10 @@ export function useUploadEventMedia(id: string) {
     },
     onSuccess: (event, variables) => {
       queryClient.setQueryData(eventQueryKey(event.id), event);
-      void queryClient.invalidateQueries({ queryKey: ["events"] });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["events"] }),
+        queryClient.invalidateQueries({ queryKey: ["eventPreview", event.id] }),
+      ]);
       toast.success(
         variables.type === "banner" ? "Banner uploaded" : "Event logo uploaded"
       );
@@ -177,7 +221,10 @@ export function useUpdateFormFields(id: string) {
     },
     onSuccess: (event) => {
       queryClient.setQueryData(eventQueryKey(event.id), event);
-      void queryClient.invalidateQueries({ queryKey: ["events"] });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["events"] }),
+        queryClient.invalidateQueries({ queryKey: ["eventPreview", event.id] }),
+      ]);
       toast.success("Registration form saved");
     },
     onError: (error) => {
@@ -227,7 +274,10 @@ export function useUpdateLandingPage(id: string) {
     },
     onSuccess: (event) => {
       queryClient.setQueryData(eventQueryKey(event.id), event);
-      void queryClient.invalidateQueries({ queryKey: ["events"] });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["events"] }),
+        queryClient.invalidateQueries({ queryKey: ["eventPreview", event.id] }),
+      ]);
       toast.success("Landing page saved");
     },
     onError: (error) => {
@@ -260,9 +310,12 @@ export function useUpdateEventStatus(id: string) {
     },
     onSuccess: (event, action) => {
       queryClient.setQueryData(eventQueryKey(event.id), event);
-      void queryClient.invalidateQueries({ queryKey: ["events"] });
-      void queryClient.invalidateQueries({ queryKey: DASHBOARD_STATS_KEY });
-      void queryClient.invalidateQueries({ queryKey: ["publicEvent", event.slug] });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["events"] }),
+        queryClient.invalidateQueries({ queryKey: ["eventPreview", event.id] }),
+        queryClient.invalidateQueries({ queryKey: DASHBOARD_STATS_KEY }),
+        queryClient.invalidateQueries({ queryKey: ["publicEvent", event.slug] }),
+      ]);
       toast.success(STATUS_ACTION_MESSAGES[action]);
     },
     onError: (error) => {
@@ -285,8 +338,11 @@ export function useDeleteEvent() {
     },
     onSuccess: (_data, id) => {
       queryClient.removeQueries({ queryKey: eventQueryKey(id) });
-      void queryClient.invalidateQueries({ queryKey: ["events"] });
-      void queryClient.invalidateQueries({ queryKey: DASHBOARD_STATS_KEY });
+      queryClient.removeQueries({ queryKey: ["eventPreview", id] });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["events"] }),
+        queryClient.invalidateQueries({ queryKey: DASHBOARD_STATS_KEY }),
+      ]);
       toast.success("Event deleted");
     },
     onError: (error) => {

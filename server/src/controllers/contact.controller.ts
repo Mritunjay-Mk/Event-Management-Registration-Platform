@@ -258,10 +258,10 @@ export async function getContactById(
       throw new AppError("Authentication required", 401);
     }
 
-    const contact = await findOwnedContactOrThrow(req.params.id, req.org._id);
-    const orgEvents = await Event.find({ orgId: req.org._id })
-      .select("_id name slug date")
-      .lean();
+    const [contact, orgEvents] = await Promise.all([
+      findOwnedContactOrThrow(req.params.id, req.org._id),
+      Event.find({ orgId: req.org._id }).select("_id name slug date").lean(),
+    ]);
     const orgEventIds = orgEvents.map((e) => e._id);
 
     const sourceEventName = contact.firstSourceEventId

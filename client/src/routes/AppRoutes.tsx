@@ -37,10 +37,11 @@ export function AppRoutes() {
           element={<RegistrationConfirmationPage />}
         />
 
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+
         <Route element={<GuestOnlyRoute />}>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/signup" element={<SignupPage />} />
-          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         </Route>
 
         <Route element={<ProtectedRoute />}>

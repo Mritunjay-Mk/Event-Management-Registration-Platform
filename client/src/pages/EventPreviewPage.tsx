@@ -13,14 +13,14 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { useEvent } from "@/hooks/useEvents";
-import { useTickets } from "@/hooks/useTickets";
+import { useEventWithTickets } from "@/hooks/useEvents";
 import { useLandingBuilderStore } from "@/stores/landingBuilderStore";
 
 export default function EventPreviewPage() {
   const { id } = useParams<{ id: string }>();
-  const { data: event, isLoading, isError, error } = useEvent(id);
-  const { data: tickets = [] } = useTickets(id);
+  const { data, isLoading, isError, error } = useEventWithTickets(id);
+  const event = data?.event;
+  const tickets = data?.tickets ?? [];
   const { eventId: draftEventId, draft, isDirty } = useLandingBuilderStore();
   const [templateOverride, setTemplateOverride] = useState<LandingTemplate | null>(
     null

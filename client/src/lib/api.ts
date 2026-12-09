@@ -169,6 +169,11 @@ export const api = {
   delete<T>(endpoint: string, config?: ApiRequestConfig) {
     return request<T>("DELETE", endpoint, undefined, config);
   },
+  all<T extends readonly unknown[]>(
+    requests: readonly [...{ [K in keyof T]: Promise<T[K]> }]
+  ): Promise<T> {
+    return Promise.all(requests) as Promise<T>;
+  },
 };
 
 export function getErrorMessage(

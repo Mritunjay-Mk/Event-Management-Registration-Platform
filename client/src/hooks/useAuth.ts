@@ -172,6 +172,9 @@ export function useVerifyResetOtp() {
 }
 
 export function useResetPassword() {
+  const queryClient = useQueryClient();
+  const clearAuth = useAuthStore((state) => state.clearAuth);
+
   return useMutation({
     mutationFn: async (
       payload: ResetPasswordWithOtpInput
@@ -186,6 +189,8 @@ export function useResetPassword() {
       return data.data?.message || "Password reset successfully";
     },
     onSuccess: (message) => {
+      clearAuth();
+      queryClient.setQueryData(AUTH_QUERY_KEY, null);
       toast.success(message);
     },
     onError: (error) => {

@@ -90,10 +90,10 @@ export function useToggleOrganizationStatus() {
       return data.data.organization;
     },
     onSuccess: (org) => {
-      void queryClient.invalidateQueries({ queryKey: ["admin", "overview"] });
-      void queryClient.invalidateQueries({
-        queryKey: ["admin", "organizations"],
-      });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["admin", "overview"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin", "organizations"] }),
+      ]);
       toast.success(
         org.isActive
           ? "Organization activated"
@@ -155,8 +155,10 @@ export function useModerateAdminEventStatus() {
       return data.data.event;
     },
     onSuccess: (evt) => {
-      void queryClient.invalidateQueries({ queryKey: ["admin", "overview"] });
-      void queryClient.invalidateQueries({ queryKey: ["admin", "events"] });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["admin", "overview"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin", "events"] }),
+      ]);
       toast.success(`Event status updated to "${evt.status}"`);
     },
     onError: (error) => {

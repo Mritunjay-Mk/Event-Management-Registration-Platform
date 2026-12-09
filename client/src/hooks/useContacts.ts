@@ -114,8 +114,10 @@ export function useUpdateContact() {
       return data.data.contact;
     },
     onSuccess: (contact) => {
-      void queryClient.invalidateQueries({ queryKey: ["contacts"] });
-      void queryClient.invalidateQueries({ queryKey: ["contact", contact.id] });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["contacts"] }),
+        queryClient.invalidateQueries({ queryKey: ["contact", contact.id] }),
+      ]);
       toast.success("Contact updated");
     },
     onError: (error) => {
@@ -168,8 +170,10 @@ export function useAddContactNote() {
       return data.data.contact;
     },
     onSuccess: (contact) => {
-      void queryClient.invalidateQueries({ queryKey: ["contacts"] });
-      void queryClient.invalidateQueries({ queryKey: ["contact", contact.id] });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["contacts"] }),
+        queryClient.invalidateQueries({ queryKey: ["contact", contact.id] }),
+      ]);
       toast.success("Note added");
     },
     onError: (error) => {
@@ -198,8 +202,10 @@ export function useDeleteContactNote() {
       return data.data.contact;
     },
     onSuccess: (contact) => {
-      void queryClient.invalidateQueries({ queryKey: ["contacts"] });
-      void queryClient.invalidateQueries({ queryKey: ["contact", contact.id] });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["contacts"] }),
+        queryClient.invalidateQueries({ queryKey: ["contact", contact.id] }),
+      ]);
       toast.success("Note deleted");
     },
     onError: (error) => {

@@ -89,16 +89,14 @@ export async function signup(
       consume: true,
     });
 
-    let logoUrl = "";
-    if (req.file) {
-      const uploaded = await uploadBufferToCloudinary(
-        req.file.buffer,
-        "event-platform/logos"
-      );
-      logoUrl = uploaded.url;
-    }
+    const [uploadedLogo, passwordHash] = await Promise.all([
+      req.file
+        ? uploadBufferToCloudinary(req.file.buffer, "event-platform/logos")
+        : Promise.resolve(null),
+      bcrypt.hash(password, 12),
+    ]);
 
-    const passwordHash = await bcrypt.hash(password, 12);
+    const logoUrl = uploadedLogo?.url ?? "";
 
     const org = await Organization.create({
       name,

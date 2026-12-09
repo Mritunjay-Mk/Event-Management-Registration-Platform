@@ -48,7 +48,10 @@ export function useCreateTicket(eventId: string) {
       return data.data.ticket;
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ticketsQueryKey(eventId) });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ticketsQueryKey(eventId) }),
+        queryClient.invalidateQueries({ queryKey: ["eventPreview", eventId] }),
+      ]);
       toast.success("Ticket category added");
     },
     onError: (error) => {
@@ -78,7 +81,10 @@ export function useUpdateTicket(eventId: string) {
       return data.data.ticket;
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ticketsQueryKey(eventId) });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ticketsQueryKey(eventId) }),
+        queryClient.invalidateQueries({ queryKey: ["eventPreview", eventId] }),
+      ]);
       toast.success("Ticket category updated");
     },
     onError: (error) => {
@@ -100,7 +106,10 @@ export function useDeleteTicket(eventId: string) {
       }
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ticketsQueryKey(eventId) });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ticketsQueryKey(eventId) }),
+        queryClient.invalidateQueries({ queryKey: ["eventPreview", eventId] }),
+      ]);
       toast.success("Ticket category removed");
     },
     onError: (error) => {
@@ -127,7 +136,10 @@ export function useUpdateRegistrationSettings(eventId: string) {
     },
     onSuccess: (event) => {
       queryClient.setQueryData(eventQueryKey(event.id), event);
-      void queryClient.invalidateQueries({ queryKey: ["events"] });
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["events"] }),
+        queryClient.invalidateQueries({ queryKey: ["eventPreview", event.id] }),
+      ]);
       toast.success("Registration settings saved");
     },
     onError: (error) => {

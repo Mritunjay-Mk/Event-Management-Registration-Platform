@@ -4,19 +4,23 @@ import {
   Building2,
   CalendarDays,
   CheckCircle2,
+  KeyRound,
+  Loader2,
   Mail,
   Save,
   Shield,
   Upload,
 } from "lucide-react";
 import { useForm } from "react-hook-form";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
   getOptimizedImageUrl,
   updateOrganizationProfileSchema,
   type UpdateOrganizationProfileInput,
 } from "@ems/shared";
+import { NewPasswordFieldsForm } from "@/components/auth/NewPasswordFieldsForm";
+import { OtpVerificationPanel } from "@/components/auth/OtpVerificationPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,7 +34,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { useAuthMe, useUpdateProfile } from "@/hooks/useAuth";
+import {
+  useAuthMe,
+  useForgotPassword,
+  useResetPassword,
+  useUpdateProfile,
+  useVerifyResetOtp,
+} from "@/hooks/useAuth";
+import { getErrorMessage } from "@/lib/api";
 import { formatIstDateTime } from "@/lib/date";
 import { useAuthStore } from "@/stores/authStore";
 
@@ -43,13 +54,21 @@ const ALLOWED_MIME_TYPES = new Set([
 ]);
 
 export default function OrganizationProfilePage() {
+  const navigate = useNavigate();
   const storeUser = useAuthStore((state) => state.user);
   const { data: queryUser, isLoading } = useAuthMe();
   const user = storeUser ?? queryUser ?? null;
   const updateProfileMutation = useUpdateProfile();
+  const sendResetOtpMutation = useForgotPassword();
+  const verifyResetOtpMutation = useVerifyResetOtp();
+  const resetPasswordMutation = useResetPassword();
 
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [resetStep, setResetStep] = useState<"idle" | "otp" | "reset">("idle");
+  const [verifiedOtp, setVerifiedOtp] = useState("");
+  const [otpCooldown, setOtpCooldown] = useState(60);
+  const [otpError, setOtpError] = useState<string | null>(null);
 
   const {
     register,
@@ -107,6 +126,54 @@ export default function OrganizationProfilePage() {
         logoFile,
       });
       setLogoFile(null);
+    } catch {
+      // Error toast handled in hook
+    }
+  };
+
+  const handleSendPasswordOtp = async () => {
+    if (!user?.email) return;
+    setOtpError(null);
+    try {
+      const issued = await sendResetOtpMutation.mutateAsync({ email: user.email });
+      setOtpCooldown(issued.resendCooldownSeconds);
+      toast.success(`Password reset OTP sent to ${user.email}`);
+      setResetStep("otp");
+    } catch {
+      // Error toast handled in hook
+    }
+  };
+
+  const handleVerifyPasswordOtp = async (otp: string) => {
+    if (!user?.email) return;
+    setOtpError(null);
+    try {
+      await verifyResetOtpMutation.mutateAsync({ email: user.email, otp });
+      setVerifiedOtp(otp);
+      toast.success("OTP verified. Enter your new password.");
+      setResetStep("reset");
+    } catch (error) {
+      setOtpError(getErrorMessage(error, "Invalid or expired OTP"));
+    }
+  };
+
+  const handleResendPasswordOtp = async (): Promise<number> => {
+    if (!user?.email) return 60;
+    setOtpError(null);
+    const issued = await sendResetOtpMutation.mutateAsync({ email: user.email });
+    toast.success(`New password reset OTP sent to ${user.email}`);
+    return issued.resendCooldownSeconds;
+  };
+
+  const handleSubmitNewPassword = async (newPassword: string) => {
+    if (!user?.email) return;
+    try {
+      await resetPasswordMutation.mutateAsync({
+        email: user.email,
+        otp: verifiedOtp,
+        newPassword,
+      });
+      navigate("/login", { replace: true });
     } catch {
       // Error toast handled in hook
     }
@@ -329,6 +396,93 @@ export default function OrganizationProfilePage() {
           </CardContent>
         </Card>
       </div>
+
+      <Card className="shadow-sm">
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <KeyRound className="h-4 w-4 text-primary" />
+            <CardTitle className="text-base">
+              Password Reset &amp; Security (OTP)
+            </CardTitle>
+          </div>
+          <CardDescription>
+            Forgot your current password or want to rotate it? Verify with a
+            6-digit OTP sent to {user.email} via Resend.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {resetStep === "idle" && (
+            <div className="flex flex-col gap-3 rounded-xl border bg-slate-50/70 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-0.5">
+                <p className="text-sm font-medium text-slate-900">
+                  Reset Password via Email OTP
+                </p>
+                <p className="text-xs text-slate-500">
+                  We&apos;ll send a 6-digit verification code to {user.email}.
+                  Resetting your password will sign you back out cleanly.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={sendResetOtpMutation.isPending}
+                onClick={() => void handleSendPasswordOtp()}
+              >
+                {sendResetOtpMutation.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <KeyRound className="h-4 w-4" />
+                )}
+                {sendResetOtpMutation.isPending
+                  ? "Sending OTP..."
+                  : "Send Reset OTP"}
+              </Button>
+            </div>
+          )}
+
+          {resetStep === "otp" && (
+            <div className="max-w-md">
+              <OtpVerificationPanel
+                email={user.email}
+                title="Password reset OTP sent"
+                submitLabel="Verify OTP"
+                backLabel="Cancel"
+                initialCooldownSeconds={otpCooldown}
+                isSubmitting={verifyResetOtpMutation.isPending}
+                isResending={sendResetOtpMutation.isPending}
+                errorMessage={otpError}
+                onVerify={handleVerifyPasswordOtp}
+                onResend={handleResendPasswordOtp}
+                onBack={() => {
+                  setOtpError(null);
+                  setResetStep("idle");
+                }}
+              />
+            </div>
+          )}
+
+          {resetStep === "reset" && (
+            <div className="max-w-md space-y-3">
+              <NewPasswordFieldsForm
+                isSubmitting={resetPasswordMutation.isPending}
+                submitLabel="Update Password"
+                onSubmitPassword={handleSubmitNewPassword}
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setVerifiedOtp("");
+                  setResetStep("idle");
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

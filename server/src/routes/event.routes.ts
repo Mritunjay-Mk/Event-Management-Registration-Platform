@@ -3,6 +3,7 @@ import {
   eventBasicDetailsSchema,
   eventRegistrationSettingsSchema,
   eventRegistrationsQuerySchema,
+  eventsQuerySchema,
   eventStatusActionSchema,
   ticketCategoryInputSchema,
   updateEventSchema,
@@ -41,7 +42,7 @@ const router = Router();
 
 router.use(requireAuth);
 
-router.get("/", listEvents);
+router.get("/", validate(eventsQuerySchema, "query"), listEvents);
 router.post("/", validate(eventBasicDetailsSchema), createEvent);
 router.get("/:id", getEventById);
 router.patch("/:id", validate(updateEventSchema), updateEvent);

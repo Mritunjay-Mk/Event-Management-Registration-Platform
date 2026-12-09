@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import {
   AlertCircle,
   Calendar,
@@ -32,6 +32,7 @@ interface EventLandingPageProps {
   template?: LandingTemplate;
   isSubmitting?: boolean;
   registrationError?: string | null;
+  otpStep?: ReactNode;
   onRegisterSubmit?: (payload: {
     ticketCategoryId?: string;
     answers: Record<string, unknown>;
@@ -80,6 +81,7 @@ export function EventLandingPage({
   template,
   isSubmitting = false,
   registrationError = null,
+  otpStep = null,
   onRegisterSubmit,
 }: EventLandingPageProps) {
   const reducedMotion = usePrefersReducedMotion();
@@ -162,26 +164,30 @@ export function EventLandingPage({
         </div>
       ) : (
         <div className="space-y-4">
-          {registrationError && (
-            <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-red-50 p-3 text-xs text-destructive">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{registrationError}</span>
-            </div>
-          )}
+          {otpStep}
 
-          {tickets.length === 0 ? (
-            <p className="text-xs text-slate-500">
-              Add at least one ticket category in Step 3 to enable ticket selection.
-            </p>
-          ) : null}
+          <div className={otpStep ? "hidden" : "space-y-4"}>
+            {registrationError && (
+              <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-red-50 p-3 text-xs text-destructive">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{registrationError}</span>
+              </div>
+            )}
 
-          <DynamicRegistrationForm
-            fields={event.formFields}
-            ticketCategories={tickets}
-            mode={mode}
-            isSubmitting={isSubmitting}
-            onSubmitValues={onRegisterSubmit}
-          />
+            {tickets.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                Add at least one ticket category in Step 3 to enable ticket selection.
+              </p>
+            ) : null}
+
+            <DynamicRegistrationForm
+              fields={event.formFields}
+              ticketCategories={tickets}
+              mode={mode}
+              isSubmitting={isSubmitting}
+              onSubmitValues={onRegisterSubmit}
+            />
+          </div>
         </div>
       )}
     </aside>

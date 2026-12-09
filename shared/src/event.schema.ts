@@ -257,3 +257,25 @@ export const eventStatusActionSchema = z.object({
 
 export type EventStatusActionInput = z.infer<typeof eventStatusActionSchema>;
 
+export const eventsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(9),
+  status: z
+    .enum(["all", "draft", "published", "unpublished", "cancelled"])
+    .optional()
+    .default("all"),
+  search: z.string().trim().max(100).optional().default(""),
+});
+
+export type EventsQuery = z.infer<typeof eventsQuerySchema>;
+
+export interface EventsListResponse {
+  events: EventListItemDto[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+

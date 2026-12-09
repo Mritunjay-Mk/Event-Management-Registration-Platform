@@ -14,6 +14,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import { signupSchema, type SignupInput } from "@ems/shared";
 import { AuthHeroPanel } from "@/components/animations/AuthHeroPanel";
+import { OtpVerificationPanel } from "@/components/auth/OtpVerificationPanel";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -25,7 +26,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { useSignup } from "@/hooks/useAuth";
+import { useSendSignupOtp, useSignup } from "@/hooks/useAuth";
+import { getErrorMessage } from "@/lib/api";
 
 const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const MAX_LOGO_SIZE = 2 * 1024 * 1024;
@@ -34,7 +36,11 @@ export default function SignupPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
+  const [pendingSignup, setPendingSignup] = useState<SignupInput | null>(null);
+  const [cooldownSeconds, setCooldownSeconds] = useState(60);
+  const [otpError, setOtpError] = useState<string | null>(null);
   const navigate = useNavigate();
+  const sendOtpMutation = useSendSignupOtp();
   const signupMutation = useSignup();
 
   useEffect(() => {
@@ -93,12 +99,43 @@ export default function SignupPage() {
   };
 
   const onSubmit = async (values: SignupInput) => {
+    setOtpError(null);
     try {
-      await signupMutation.mutateAsync({ values, logoFile });
-      navigate("/dashboard", { replace: true });
+      const issued = await sendOtpMutation.mutateAsync({
+        name: values.name,
+        email: values.email,
+      });
+      setCooldownSeconds(issued.resendCooldownSeconds);
+      setPendingSignup(values);
     } catch {
-      // Error toast handled in useSignup
+      // Error toast handled in useSendSignupOtp
     }
+  };
+
+  const handleVerifySignupOtp = async (otp: string) => {
+    if (!pendingSignup) return;
+    setOtpError(null);
+    try {
+      await signupMutation.mutateAsync({
+        values: { ...pendingSignup, otp },
+        logoFile,
+      });
+      navigate("/dashboard", { replace: true });
+    } catch (error) {
+      setOtpError(
+        getErrorMessage(error, "Verification failed. Please check the OTP code.")
+      );
+    }
+  };
+
+  const handleResendSignupOtp = async (): Promise<number> => {
+    if (!pendingSignup) return 60;
+    setOtpError(null);
+    const issued = await sendOtpMutation.mutateAsync({
+      name: pendingSignup.name,
+      email: pendingSignup.email,
+    });
+    return issued.resendCooldownSeconds;
   };
 
   return (
@@ -125,15 +162,42 @@ export default function SignupPage() {
           <Card className="shadow-sm">
             <CardHeader className="space-y-1">
               <CardTitle className="text-2xl font-semibold tracking-tight">
-                Create organization account
+                {pendingSignup
+                  ? "Verify your organization email"
+                  : "Create organization account"}
               </CardTitle>
               <CardDescription>
-                Set up your organization profile to start creating events.
+                {pendingSignup
+                  ? "Enter the 6-digit OTP sent via Resend to activate your workspace."
+                  : "Set up your organization profile to start creating events."}
               </CardDescription>
             </CardHeader>
 
             <CardContent>
-              <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+              {pendingSignup && (
+                <OtpVerificationPanel
+                  email={pendingSignup.email}
+                  title="Email verification required"
+                  submitLabel="Verify & Create Account"
+                  backLabel="Edit details"
+                  initialCooldownSeconds={cooldownSeconds}
+                  isSubmitting={signupMutation.isPending}
+                  isResending={sendOtpMutation.isPending}
+                  errorMessage={otpError}
+                  onVerify={handleVerifySignupOtp}
+                  onResend={handleResendSignupOtp}
+                  onBack={() => {
+                    setOtpError(null);
+                    setPendingSignup(null);
+                  }}
+                />
+              )}
+
+              <form
+                onSubmit={handleSubmit(onSubmit)}
+                className={pendingSignup ? "hidden" : "space-y-4"}
+                noValidate
+              >
                 <div className="space-y-1.5">
                   <Label htmlFor="logo">Organization Logo (optional)</Label>
                   <div className="flex items-center gap-4">
@@ -278,12 +342,14 @@ export default function SignupPage() {
                 <Button
                   type="submit"
                   className="w-full"
-                  disabled={signupMutation.isPending}
+                  disabled={sendOtpMutation.isPending || signupMutation.isPending}
                 >
-                  {signupMutation.isPending && (
+                  {(sendOtpMutation.isPending || signupMutation.isPending) && (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   )}
-                  {signupMutation.isPending ? "Creating account..." : "Create account"}
+                  {sendOtpMutation.isPending
+                    ? "Sending verification OTP..."
+                    : "Send Verification OTP & Continue"}
                 </Button>
               </form>
 

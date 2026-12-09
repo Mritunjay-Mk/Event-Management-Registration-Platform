@@ -1,35 +1,42 @@
 import { Router } from "express";
-import rateLimit from "express-rate-limit";
-import { publicRegisterBodySchema } from "@ems/shared";
+import {
+  publicRegisterBodySchema,
+  publicSendRegistrationOtpBodySchema,
+} from "@ems/shared";
 import {
   getPublicEventBySlug,
   getPublicRegistrationConfirmation,
   registerForPublicEvent,
+  sendEventRegistrationOtp,
 } from "../controllers/public.controller.js";
+import {
+  otpSendRateLimiter,
+  otpVerifyRateLimiter,
+  publicReadRateLimiter,
+  registerRateLimiter,
+} from "../middleware/rateLimiter.js";
 import { validate } from "../middleware/validate.js";
 
 const router = Router();
 
-const registerRateLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 20,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    error: "Too many registration attempts. Please try again in 15 minutes.",
-  },
-});
-
-router.get("/events/:slug", getPublicEventBySlug);
+router.get("/events/:slug", publicReadRateLimiter, getPublicEventBySlug);
+router.post(
+  "/events/:slug/send-otp",
+  registerRateLimiter,
+  otpSendRateLimiter,
+  validate(publicSendRegistrationOtpBodySchema),
+  sendEventRegistrationOtp
+);
 router.post(
   "/events/:slug/register",
   registerRateLimiter,
+  otpVerifyRateLimiter,
   validate(publicRegisterBodySchema),
   registerForPublicEvent
 );
 router.get(
   "/events/:slug/registrations/:registrationId",
+  publicReadRateLimiter,
   getPublicRegistrationConfirmation
 );
 

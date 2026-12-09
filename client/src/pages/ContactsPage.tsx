@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
 import {
   CalendarCheck,
-  ChevronLeft,
-  ChevronRight,
   Crown,
   Download,
   Search,
@@ -14,6 +12,7 @@ import {
 } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { CONTACT_STATUSES, type ContactStatus } from "@ems/shared";
+import { PaginationControls } from "@/components/common/PaginationControls";
 import { AddContactModal } from "@/components/crm/AddContactModal";
 import {
   CONTACT_STATUS_BADGE_CLASS,
@@ -51,6 +50,7 @@ export default function ContactsPage() {
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [selectedContactId, setSelectedContactId] = useState<string | null>(
     initialContactId
@@ -73,7 +73,7 @@ export default function ContactsPage() {
 
   const { data, isLoading, isError, error, refetch } = useContacts({
     page,
-    limit: 20,
+    limit,
     search: debouncedSearch,
     status: statusFilter,
     tag: tagFilter,
@@ -92,17 +92,10 @@ export default function ContactsPage() {
   const availableTags = data?.availableTags ?? [];
   const pagination = data?.pagination ?? {
     page: 1,
-    limit: 20,
+    limit,
     total: 0,
     totalPages: 1,
   };
-
-  const rangeStart =
-    pagination.total === 0 ? 0 : (pagination.page - 1) * pagination.limit + 1;
-  const rangeEnd = Math.min(
-    pagination.total,
-    pagination.page * pagination.limit
-  );
 
   const handleCloseDrawer = () => {
     setSelectedContactId(null);
@@ -294,17 +287,17 @@ export default function ContactsPage() {
               )}
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-xl border">
-              <table className="w-full min-w-[760px] border-collapse text-left text-sm">
+            <div className="min-h-[280px] w-full overflow-x-auto rounded-xl border bg-white">
+              <table className="w-full min-w-[840px] border-collapse text-left text-sm">
                 <thead className="border-b bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
                   <tr>
-                    <th className="px-4 py-3 font-medium">Contact</th>
-                    <th className="px-4 py-3 font-medium">Phone</th>
-                    <th className="px-4 py-3 font-medium">Status</th>
-                    <th className="px-4 py-3 font-medium">Tags</th>
-                    <th className="px-4 py-3 font-medium">Events</th>
-                    <th className="px-4 py-3 font-medium">Last Activity</th>
-                    <th className="px-4 py-3 text-right font-medium">
+                    <th className="min-w-[200px] px-4 py-3 font-medium">Contact</th>
+                    <th className="min-w-[130px] whitespace-nowrap px-4 py-3 font-medium">Phone</th>
+                    <th className="min-w-[110px] whitespace-nowrap px-4 py-3 font-medium">Status</th>
+                    <th className="min-w-[150px] px-4 py-3 font-medium">Tags</th>
+                    <th className="min-w-[130px] px-4 py-3 font-medium">Events</th>
+                    <th className="min-w-[150px] whitespace-nowrap px-4 py-3 font-medium">Last Activity</th>
+                    <th className="min-w-[96px] whitespace-nowrap px-4 py-3 text-right font-medium">
                       Details
                     </th>
                   </tr>
@@ -398,43 +391,19 @@ export default function ContactsPage() {
             </div>
           )}
 
-          {pagination.total > 0 && (
-            <div className="flex flex-col items-center justify-between gap-3 pt-1 text-xs text-slate-600 sm:flex-row">
-              <p className="tabular-nums">
-                Showing {rangeStart}–{rangeEnd} of {pagination.total} contacts
-              </p>
-
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={pagination.page <= 1}
-                  onClick={() => setPage((prev) => Math.max(1, prev - 1))}
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                  Prev
-                </Button>
-                <span className="px-2 font-medium tabular-nums text-slate-700">
-                  Page {pagination.page} of {pagination.totalPages}
-                </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={pagination.page >= pagination.totalPages}
-                  onClick={() =>
-                    setPage((prev) =>
-                      Math.min(pagination.totalPages, prev + 1)
-                    )
-                  }
-                >
-                  Next
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-          )}
+          <PaginationControls
+            page={pagination.page}
+            limit={pagination.limit}
+            total={pagination.total}
+            totalPages={pagination.totalPages}
+            itemLabel="contacts"
+            pageSizeOptions={[10, 20, 50]}
+            onPageChange={setPage}
+            onLimitChange={(nextLimit) => {
+              setLimit(nextLimit);
+              setPage(1);
+            }}
+          />
         </CardContent>
       </Card>
 

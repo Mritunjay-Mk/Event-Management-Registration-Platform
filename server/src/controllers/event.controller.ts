@@ -5,6 +5,8 @@ import type {
   EventBasicDetailsInput,
   EventDto,
   EventListItemDto,
+  EventsListResponse,
+  EventsQuery,
   EventStatusActionInput,
   UpdateEventInput,
   UpdateFormFieldsInput,
@@ -141,7 +143,7 @@ export async function findOwnedEventOrThrow(
 
 export async function listEvents(
   req: Request,
-  res: Response<ApiResponse<{ events: EventListItemDto[] }>>,
+  res: Response<ApiResponse<EventsListResponse>>,
   next: NextFunction
 ): Promise<void> {
   try {
@@ -149,18 +151,17 @@ export async function listEvents(
       throw new AppError("Authentication required", 401);
     }
 
+    const query = req.query as unknown as EventsQuery;
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 9;
     const filter: Record<string, unknown> = { orgId: req.org._id };
-    const status = req.query.status;
-    if (
-      typeof status === "string" &&
-      ["draft", "published", "unpublished", "cancelled"].includes(status)
-    ) {
-      filter.status = status;
+
+    if (query.status && query.status !== "all") {
+      filter.status = query.status;
     }
 
-    const search = req.query.search;
-    if (typeof search === "string" && search.trim()) {
-      const escaped = escapeRegex(search.trim());
+    if (query.search) {
+      const escaped = escapeRegex(query.search);
       filter.$or = [
         { name: { $regex: escaped, $options: "i" } },
         { category: { $regex: escaped, $options: "i" } },
@@ -168,12 +169,19 @@ export async function listEvents(
       ];
     }
 
-    const events = await Event.find(filter)
-      .select(
-        "_id name slug category date startTime endTime mode venue bannerUrl logoUrl status registrationsClosed createdAt"
-      )
-      .sort({ createdAt: -1 })
-      .lean();
+    const skip = (page - 1) * limit;
+
+    const [total, events] = await Promise.all([
+      Event.countDocuments(filter),
+      Event.find(filter)
+        .select(
+          "_id name slug category date startTime endTime mode venue bannerUrl logoUrl status registrationsClosed createdAt"
+        )
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+    ]);
 
     const eventIds = events.map((event) => event._id);
     const counts =
@@ -208,7 +216,15 @@ export async function listEvents(
 
     res.status(200).json({
       success: true,
-      data: { events: items },
+      data: {
+        events: items,
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages: Math.max(1, Math.ceil(total / limit)),
+        },
+      },
     });
   } catch (error) {
     next(error);

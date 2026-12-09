@@ -11,6 +11,7 @@ export interface IOrganization extends Document {
   description: string;
   role: OrganizationRole;
   isActive: boolean;
+  isEmailVerified: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -55,6 +56,10 @@ const organizationSchema = new Schema<IOrganization>(
       default: "org",
     },
     isActive: {
+      type: Boolean,
+      default: true,
+    },
+    isEmailVerified: {
       type: Boolean,
       default: true,
     },

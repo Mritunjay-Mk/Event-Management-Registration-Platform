@@ -115,3 +115,80 @@ export async function sendRegistrationConfirmationEmail(
     html,
   });
 }
+
+export interface SendOtpEmailInput {
+  to: string;
+  otp: string;
+  purpose: "signup" | "forgot_password" | "event_registration";
+  contextLabel?: string;
+  expiresMinutes: number;
+}
+
+const OTP_EMAIL_COPY: Record<
+  SendOtpEmailInput["purpose"],
+  { eyebrow: string; title: string; lead: (label: string) => string; subject: string }
+> = {
+  signup: {
+    eyebrow: "Account Verification",
+    title: "Verify your organization email",
+    lead: (label) =>
+      label
+        ? `Enter this 6-digit verification code to complete creating your organization account for <strong>${escapeHtml(label)}</strong>.`
+        : "Enter this 6-digit verification code to complete your organization signup.",
+    subject: "Verify your EventCraft organization account",
+  },
+  forgot_password: {
+    eyebrow: "Password Reset",
+    title: "Reset your EventCraft password",
+    lead: (label) =>
+      label
+        ? `We received a password reset request for <strong>${escapeHtml(label)}</strong>. Use the code below to continue.`
+        : "We received a password reset request for your EventCraft account. Use the code below to continue.",
+    subject: "EventCraft password reset verification code",
+  },
+  event_registration: {
+    eyebrow: "Registration Verification",
+    title: "Confirm your email to register",
+    lead: (label) =>
+      label
+        ? `Enter this 6-digit code to verify your email and complete your registration for <strong>${escapeHtml(label)}</strong>.`
+        : "Enter this 6-digit code to verify your email and complete your event registration.",
+    subject: "Your event registration verification code",
+  },
+};
+
+export async function sendOtpEmail({
+  to,
+  otp,
+  purpose,
+  contextLabel = "",
+  expiresMinutes,
+}: SendOtpEmailInput): Promise<void> {
+  const copy = OTP_EMAIL_COPY[purpose];
+  const safeOtp = escapeHtml(otp);
+  const safeSubject =
+    purpose === "event_registration" && contextLabel
+      ? `${copy.subject}: ${contextLabel}`
+      : copy.subject;
+
+  const html = `
+  <div style="font-family:Inter,Arial,sans-serif;background:#f8fafc;padding:24px;color:#0f172a;">
+    <div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:28px;">
+      <p style="margin:0 0 8px;font-size:12px;font-weight:600;color:#4f46e5;text-transform:uppercase;letter-spacing:0.04em;">${copy.eyebrow}</p>
+      <h1 style="margin:0 0 12px;font-size:21px;line-height:1.3;">${copy.title}</h1>
+      <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#475569;">${copy.lead(contextLabel)}</p>
+      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:18px;text-align:center;margin-bottom:20px;">
+        <p style="margin:0 0 6px;font-size:11px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:0.06em;">One-Time Verification Code</p>
+        <p style="margin:0;font-size:30px;font-weight:700;letter-spacing:0.22em;font-family:monospace;color:#0f172a;">${safeOtp}</p>
+      </div>
+      <p style="margin:0 0 6px;font-size:12px;color:#64748b;">This code expires in ${expiresMinutes} minutes.</p>
+      <p style="margin:0;font-size:12px;color:#94a3b8;">If you didn't request this code, you can safely ignore this email.</p>
+    </div>
+  </div>`;
+
+  await sendEmail({
+    to,
+    subject: safeSubject,
+    html,
+  });
+}

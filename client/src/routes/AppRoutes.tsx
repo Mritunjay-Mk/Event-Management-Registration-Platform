@@ -9,6 +9,7 @@ import { DashboardLayout } from "@/components/dashboard/DashboardLayout";
 const HomePage = lazy(() => import("@/pages/HomePage"));
 const LoginPage = lazy(() => import("@/pages/LoginPage"));
 const SignupPage = lazy(() => import("@/pages/SignupPage"));
+const ForgotPasswordPage = lazy(() => import("@/pages/ForgotPasswordPage"));
 const DashboardPage = lazy(() => import("@/pages/DashboardPage"));
 const EventsPage = lazy(() => import("@/pages/EventsPage"));
 const EventDetailPage = lazy(() => import("@/pages/EventDetailPage"));
@@ -39,6 +40,7 @@ export function AppRoutes() {
         <Route element={<GuestOnlyRoute />}>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/signup" element={<SignupPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         </Route>
 
         <Route element={<ProtectedRoute />}>
@@ -66,6 +68,7 @@ export function AppRoutes() {
                 element={<AdminDashboardPage />}
               />
             </Route>
+            <Route path="/dashboard/*" element={<NotFoundPage embedded />} />
           </Route>
         </Route>
 

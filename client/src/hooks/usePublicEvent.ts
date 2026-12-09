@@ -2,8 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   ApiResponse,
   EventDto,
+  OtpIssuedResponse,
   PublicEventResponse,
   PublicRegisterBodyInput,
+  PublicSendRegistrationOtpBodyInput,
   RegistrationConfirmationDto,
 } from "@ems/shared";
 import { DASHBOARD_STATS_KEY } from "@/hooks/useDashboard";
@@ -28,6 +30,25 @@ export function usePublicEvent(slug?: string) {
     enabled: Boolean(slug),
     staleTime: 30 * 1000,
     retry: false,
+  });
+}
+
+export function useSendRegistrationOtp(slug: string) {
+  return useMutation({
+    mutationFn: async (
+      payload: PublicSendRegistrationOtpBodyInput
+    ): Promise<OtpIssuedResponse> => {
+      const { data } = await api.post<ApiResponse<OtpIssuedResponse>>(
+        `/public/events/${slug}/send-otp`,
+        payload
+      );
+
+      if (!data.success || !data.data) {
+        throw new Error(data.error || "Could not send verification OTP");
+      }
+
+      return data.data;
+    },
   });
 }
 

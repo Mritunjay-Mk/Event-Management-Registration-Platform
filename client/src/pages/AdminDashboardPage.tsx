@@ -5,8 +5,6 @@ import {
   Building2,
   Calendar,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   ExternalLink,
   Globe,
   Search,
@@ -17,6 +15,7 @@ import {
 import { Link } from "react-router-dom";
 import type { AdminEventItemDto, AdminOrganizationItemDto } from "@ems/shared";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
+import { PaginationControls } from "@/components/common/PaginationControls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -56,11 +55,13 @@ export default function AdminDashboardPage() {
     "all" | "active" | "inactive"
   >("all");
   const [orgPage, setOrgPage] = useState(1);
+  const [orgLimit, setOrgLimit] = useState(15);
 
   const [eventSearchInput, setEventSearchInput] = useState("");
   const [debouncedEventSearch, setDebouncedEventSearch] = useState("");
   const [eventStatusFilter, setEventStatusFilter] = useState<string>("all");
   const [eventPage, setEventPage] = useState(1);
+  const [eventLimit, setEventLimit] = useState(15);
 
   const [pendingOrgAction, setPendingOrgAction] = useState<{
     org: AdminOrganizationItemDto;
@@ -91,13 +92,13 @@ export default function AdminDashboardPage() {
   const { data: overview, isLoading: overviewLoading } = useAdminOverview();
   const { data: orgData, isLoading: orgsLoading } = useAdminOrganizations({
     page: orgPage,
-    limit: 15,
+    limit: orgLimit,
     search: debouncedOrgSearch,
     status: orgStatusFilter,
   });
   const { data: eventData, isLoading: eventsLoading } = useAdminEvents({
     page: eventPage,
-    limit: 15,
+    limit: eventLimit,
     search: debouncedEventSearch,
     status: eventStatusFilter,
   });
@@ -167,7 +168,7 @@ export default function AdminDashboardPage() {
   const orgs = orgData?.organizations ?? [];
   const orgPagination = orgData?.pagination ?? {
     page: 1,
-    limit: 15,
+    limit: orgLimit,
     total: 0,
     totalPages: 1,
   };
@@ -175,7 +176,7 @@ export default function AdminDashboardPage() {
   const events = eventData?.events ?? [];
   const eventPagination = eventData?.pagination ?? {
     page: 1,
-    limit: 15,
+    limit: eventLimit,
     total: 0,
     totalPages: 1,
   };
@@ -300,16 +301,16 @@ export default function AdminDashboardPage() {
                 No matching organizations found.
               </p>
             ) : (
-              <div className="overflow-x-auto rounded-xl border">
-                <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+              <div className="min-h-[280px] w-full overflow-x-auto rounded-xl border bg-white">
+                <table className="w-full min-w-[780px] border-collapse text-left text-sm">
                   <thead className="border-b bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
                     <tr>
-                      <th className="px-4 py-3 font-medium">Organization</th>
-                      <th className="px-4 py-3 font-medium">Role</th>
-                      <th className="px-4 py-3 font-medium">Events</th>
-                      <th className="px-4 py-3 font-medium">Registrations</th>
-                      <th className="px-4 py-3 font-medium">Status</th>
-                      <th className="px-4 py-3 text-right font-medium">
+                      <th className="min-w-[220px] px-4 py-3 font-medium">Organization</th>
+                      <th className="min-w-[90px] whitespace-nowrap px-4 py-3 font-medium">Role</th>
+                      <th className="min-w-[90px] whitespace-nowrap px-4 py-3 font-medium">Events</th>
+                      <th className="min-w-[120px] whitespace-nowrap px-4 py-3 font-medium">Registrations</th>
+                      <th className="min-w-[110px] whitespace-nowrap px-4 py-3 font-medium">Status</th>
+                      <th className="min-w-[130px] whitespace-nowrap px-4 py-3 text-right font-medium">
                         Action
                       </th>
                     </tr>
@@ -387,42 +388,19 @@ export default function AdminDashboardPage() {
               </div>
             )}
 
-            {orgPagination.total > 0 && (
-              <div className="flex items-center justify-between text-xs text-slate-600">
-                <span className="tabular-nums">
-                  {orgPagination.total} total organizations
-                </span>
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={orgPagination.page <= 1}
-                    onClick={() => setOrgPage((p) => Math.max(1, p - 1))}
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                    Prev
-                  </Button>
-                  <span className="tabular-nums">
-                    Page {orgPagination.page} of {orgPagination.totalPages}
-                  </span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={orgPagination.page >= orgPagination.totalPages}
-                    onClick={() =>
-                      setOrgPage((p) =>
-                        Math.min(orgPagination.totalPages, p + 1)
-                      )
-                    }
-                  >
-                    Next
-                    <ChevronRight className="h-4 w-4" />
-                  </Button>
-                </div>
-              </div>
-            )}
+            <PaginationControls
+              page={orgPagination.page}
+              limit={orgPagination.limit}
+              total={orgPagination.total}
+              totalPages={orgPagination.totalPages}
+              itemLabel="organizations"
+              pageSizeOptions={[10, 15, 30]}
+              onPageChange={setOrgPage}
+              onLimitChange={(nextLimit) => {
+                setOrgLimit(nextLimit);
+                setOrgPage(1);
+              }}
+            />
           </CardContent>
         </Card>
       ) : (
@@ -474,16 +452,16 @@ export default function AdminDashboardPage() {
                 No matching platform events found.
               </p>
             ) : (
-              <div className="overflow-x-auto rounded-xl border">
-                <table className="w-full min-w-[760px] border-collapse text-left text-sm">
+              <div className="min-h-[280px] w-full overflow-x-auto rounded-xl border bg-white">
+                <table className="w-full min-w-[820px] border-collapse text-left text-sm">
                   <thead className="border-b bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
                     <tr>
-                      <th className="px-4 py-3 font-medium">Event</th>
-                      <th className="px-4 py-3 font-medium">Organization</th>
-                      <th className="px-4 py-3 font-medium">Event Date</th>
-                      <th className="px-4 py-3 font-medium">Registrations</th>
-                      <th className="px-4 py-3 font-medium">Status</th>
-                      <th className="px-4 py-3 text-right font-medium">
+                      <th className="min-w-[200px] px-4 py-3 font-medium">Event</th>
+                      <th className="min-w-[150px] px-4 py-3 font-medium">Organization</th>
+                      <th className="min-w-[155px] whitespace-nowrap px-4 py-3 font-medium">Event Date</th>
+                      <th className="min-w-[115px] whitespace-nowrap px-4 py-3 font-medium">Registrations</th>
+                      <th className="min-w-[110px] whitespace-nowrap px-4 py-3 font-medium">Status</th>
+                      <th className="min-w-[160px] whitespace-nowrap px-4 py-3 text-right font-medium">
                         Moderation
                       </th>
                     </tr>
@@ -587,44 +565,19 @@ export default function AdminDashboardPage() {
               </div>
             )}
 
-            {eventPagination.total > 0 && (
-              <div className="flex items-center justify-between text-xs text-slate-600">
-                <span className="tabular-nums">
-                  {eventPagination.total} total events
-                </span>
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={eventPagination.page <= 1}
-                    onClick={() => setEventPage((p) => Math.max(1, p - 1))}
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                    Prev
-                  </Button>
-                  <span className="tabular-nums">
-                    Page {eventPagination.page} of {eventPagination.totalPages}
-                  </span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={
-                      eventPagination.page >= eventPagination.totalPages
-                    }
-                    onClick={() =>
-                      setEventPage((p) =>
-                        Math.min(eventPagination.totalPages, p + 1)
-                      )
-                    }
-                  >
-                    Next
-                    <ChevronRight className="h-4 w-4" />
-                  </Button>
-                </div>
-              </div>
-            )}
+            <PaginationControls
+              page={eventPagination.page}
+              limit={eventPagination.limit}
+              total={eventPagination.total}
+              totalPages={eventPagination.totalPages}
+              itemLabel="events"
+              pageSizeOptions={[10, 15, 30]}
+              onPageChange={setEventPage}
+              onLimitChange={(nextLimit) => {
+                setEventLimit(nextLimit);
+                setEventPage(1);
+              }}
+            />
           </CardContent>
         </Card>
       )}

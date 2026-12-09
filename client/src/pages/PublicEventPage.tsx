@@ -2,10 +2,15 @@ import { useState } from "react";
 import { ArrowLeft, CalendarX2 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "react-toastify";
+import { OtpVerificationPanel } from "@/components/auth/OtpVerificationPanel";
 import { EventLandingPage } from "@/components/landing/EventLandingPage";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { usePublicEvent, useRegisterForEvent } from "@/hooks/usePublicEvent";
+import {
+  usePublicEvent,
+  useRegisterForEvent,
+  useSendRegistrationOtp,
+} from "@/hooks/usePublicEvent";
 import { getErrorMessage } from "@/lib/api";
 
 function PublicEventSkeleton() {
@@ -33,10 +38,18 @@ export default function PublicEventPage() {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
   const { data, isLoading, isError } = usePublicEvent(slug);
+  const sendOtpMutation = useSendRegistrationOtp(slug || "");
   const registerMutation = useRegisterForEvent(slug || "");
   const [registrationError, setRegistrationError] = useState<string | null>(
     null
   );
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [cooldownSeconds, setCooldownSeconds] = useState(60);
+  const [pendingPayload, setPendingPayload] = useState<{
+    ticketCategoryId: string;
+    answers: Record<string, unknown>;
+    email: string;
+  } | null>(null);
 
   if (isLoading) {
     return <PublicEventSkeleton />;
@@ -75,11 +88,42 @@ export default function PublicEventPage() {
       return;
     }
 
+    const email = String(payload.answers.email ?? "")
+      .trim()
+      .toLowerCase();
+
     setRegistrationError(null);
+    setOtpError(null);
     try {
-      const confirmation = await registerMutation.mutateAsync({
+      const issued = await sendOtpMutation.mutateAsync({
         ticketCategoryId: payload.ticketCategoryId,
         answers: payload.answers,
+      });
+      setCooldownSeconds(issued.resendCooldownSeconds);
+      setPendingPayload({
+        ticketCategoryId: payload.ticketCategoryId,
+        answers: payload.answers,
+        email: issued.email || email,
+      });
+      toast.success(`Verification OTP sent to ${issued.email || email}`);
+    } catch (error) {
+      const msg = getErrorMessage(
+        error,
+        "Could not send verification OTP. Please check your details and try again."
+      );
+      setRegistrationError(msg);
+      toast.error(msg);
+    }
+  };
+
+  const handleVerifyRegistrationOtp = async (otp: string) => {
+    if (!slug || !pendingPayload) return;
+    setOtpError(null);
+    try {
+      const confirmation = await registerMutation.mutateAsync({
+        ticketCategoryId: pendingPayload.ticketCategoryId,
+        answers: pendingPayload.answers,
+        otp,
       });
       toast.success("Registration confirmed!");
       navigate(`/event/${slug}/confirmation/${confirmation.registrationId}`, {
@@ -88,10 +132,28 @@ export default function PublicEventPage() {
     } catch (error) {
       const msg = getErrorMessage(
         error,
-        "Could not complete registration. Please try again."
+        "Could not verify OTP. Please try again."
       );
-      setRegistrationError(msg);
+      setOtpError(msg);
       toast.error(msg);
+    }
+  };
+
+  const handleResendRegistrationOtp = async (): Promise<number> => {
+    if (!pendingPayload) return 60;
+    setOtpError(null);
+    try {
+      const issued = await sendOtpMutation.mutateAsync({
+        ticketCategoryId: pendingPayload.ticketCategoryId,
+        answers: pendingPayload.answers,
+      });
+      toast.success(`New verification OTP sent to ${issued.email}`);
+      return issued.resendCooldownSeconds;
+    } catch (error) {
+      const msg = getErrorMessage(error, "Could not resend OTP.");
+      setOtpError(msg);
+      toast.error(msg);
+      throw error;
     }
   };
 
@@ -100,9 +162,29 @@ export default function PublicEventPage() {
       event={data.event}
       tickets={data.tickets}
       mode="public"
-      isSubmitting={registerMutation.isPending}
+      isSubmitting={sendOtpMutation.isPending}
       registrationError={registrationError}
       onRegisterSubmit={handleRegisterSubmit}
+      otpStep={
+        pendingPayload ? (
+          <OtpVerificationPanel
+            email={pendingPayload.email}
+            title="Verify your email to claim ticket"
+            submitLabel="Verify & Complete Registration"
+            backLabel="Edit details"
+            initialCooldownSeconds={cooldownSeconds}
+            isSubmitting={registerMutation.isPending}
+            isResending={sendOtpMutation.isPending}
+            errorMessage={otpError}
+            onVerify={handleVerifyRegistrationOtp}
+            onResend={handleResendRegistrationOtp}
+            onBack={() => {
+              setOtpError(null);
+              setPendingPayload(null);
+            }}
+          />
+        ) : null
+      }
     />
   );
 }

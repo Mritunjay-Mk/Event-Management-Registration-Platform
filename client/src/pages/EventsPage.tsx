@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   BarChart3,
   Calendar,
@@ -16,6 +16,7 @@ import {
 import { Link } from "react-router-dom";
 import { getOptimizedImageUrl, type EventListItemDto } from "@ems/shared";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
+import { PaginationControls } from "@/components/common/PaginationControls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -57,13 +58,34 @@ function formatEventDate(iso: string | null): string {
 export default function EventsPage() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [searchTerm, setSearchTerm] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(9);
   const [eventToDelete, setEventToDelete] = useState<EventListItemDto | null>(null);
 
-  const { data: events, isLoading, isError, error, refetch } = useEvents({
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchTerm.trim());
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  const { data, isLoading, isError, error, refetch } = useEvents({
+    page,
+    limit,
     status: statusFilter,
-    search: searchTerm,
+    search: debouncedSearch,
   });
   const deleteMutation = useDeleteEvent();
+
+  const events = data?.events ?? [];
+  const pagination = data?.pagination ?? {
+    page: 1,
+    limit,
+    total: 0,
+    totalPages: 1,
+  };
 
   const handleConfirmDelete = async () => {
     if (!eventToDelete) return;
@@ -101,7 +123,10 @@ export default function EventsPage() {
             <button
               key={tab.value}
               type="button"
-              onClick={() => setStatusFilter(tab.value)}
+              onClick={() => {
+                setStatusFilter(tab.value);
+                setPage(1);
+              }}
               className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                 statusFilter === tab.value
                   ? "bg-primary text-primary-foreground"
@@ -157,19 +182,19 @@ export default function EventsPage() {
             </Button>
           </CardContent>
         </Card>
-      ) : !events || events.length === 0 ? (
+      ) : events.length === 0 ? (
         <Card className="border-dashed shadow-sm">
           <CardContent className="flex flex-col items-center justify-center py-14 text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-full bg-accent text-primary">
               <CalendarPlus className="h-6 w-6" />
             </div>
             <h3 className="mt-4 text-base font-semibold text-slate-900">
-              {searchTerm || statusFilter !== "all"
+              {debouncedSearch || statusFilter !== "all"
                 ? "No matching events found"
                 : "No events created yet"}
             </h3>
             <p className="mt-1 max-w-sm text-sm text-slate-500">
-              {searchTerm || statusFilter !== "all"
+              {debouncedSearch || statusFilter !== "all"
                 ? "Try clearing your filters or searching with another keyword."
                 : "Start the step-by-step wizard to set up your first event, banner, and registration workflow."}
             </p>
@@ -295,6 +320,22 @@ export default function EventsPage() {
             </Card>
           ))}
         </div>
+      )}
+
+      {!isLoading && !isError && pagination.total > 0 && (
+        <PaginationControls
+          page={pagination.page}
+          limit={pagination.limit}
+          total={pagination.total}
+          totalPages={pagination.totalPages}
+          itemLabel="events"
+          pageSizeOptions={[6, 9, 18]}
+          onPageChange={setPage}
+          onLimitChange={(nextLimit) => {
+            setLimit(nextLimit);
+            setPage(1);
+          }}
+        />
       )}
 
       <ConfirmDialog

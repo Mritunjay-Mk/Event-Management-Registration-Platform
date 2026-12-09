@@ -1,10 +1,15 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { toast } from "react-toastify";
 import type {
   ApiResponse,
   EventBasicDetailsInput,
   EventDto,
-  EventListItemDto,
+  EventsListResponse,
   EventStatusAction,
   FormFieldDto,
   UpdateEventInput,
@@ -14,6 +19,8 @@ import { DASHBOARD_STATS_KEY } from "@/hooks/useDashboard";
 import { api, getErrorMessage } from "@/lib/api";
 
 export interface EventFilters {
+  page?: number;
+  limit?: number;
   status?: string;
   search?: string;
 }
@@ -25,20 +32,24 @@ export function eventQueryKey(id: string) {
 export function useEvents(filters: EventFilters = {}) {
   return useQuery({
     queryKey: ["events", filters],
-    queryFn: async (): Promise<EventListItemDto[]> => {
-      const params: Record<string, string> = {};
+    queryFn: async (): Promise<EventsListResponse> => {
+      const params: Record<string, string | number> = {
+        page: filters.page ?? 1,
+        limit: filters.limit ?? 9,
+      };
       if (filters.status && filters.status !== "all") params.status = filters.status;
       if (filters.search?.trim()) params.search = filters.search.trim();
 
-      const { data } = await api.get<ApiResponse<{ events: EventListItemDto[] }>>(
+      const { data } = await api.get<ApiResponse<EventsListResponse>>(
         "/events",
         { params }
       );
       if (!data.success || !data.data) {
         throw new Error(data.error || "Failed to fetch events");
       }
-      return data.data.events;
+      return data.data;
     },
+    placeholderData: keepPreviousData,
     staleTime: 60 * 1000,
   });
 }
@@ -130,10 +141,7 @@ export function useUploadEventMedia(id: string) {
 
       const { data } = await api.post<ApiResponse<{ event: EventDto; url: string }>>(
         `/events/${id}/media`,
-        formData,
-        {
-          headers: { "Content-Type": "multipart/form-data" },
-        }
+        formData
       );
       if (!data.success || !data.data) {
         throw new Error(data.error || "Failed to upload image");
@@ -187,10 +195,7 @@ export function useUploadSectionImage(id: string) {
 
       const { data } = await api.post<ApiResponse<{ event: EventDto; url: string }>>(
         `/events/${id}/media`,
-        formData,
-        {
-          headers: { "Content-Type": "multipart/form-data" },
-        }
+        formData
       );
       if (!data.success || !data.data) {
         throw new Error(data.error || "Failed to upload section image");

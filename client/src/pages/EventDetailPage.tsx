@@ -4,8 +4,6 @@ import {
   Calendar,
   CalendarCheck,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Copy,
   Download,
   Edit3,
@@ -24,6 +22,7 @@ import {
 import { Link, useParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import type { EventRegistrationItemDto } from "@ems/shared";
+import { PaginationControls } from "@/components/common/PaginationControls";
 import { RegistrationDetailModal } from "@/components/events/RegistrationDetailModal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -101,6 +100,7 @@ export default function EventDetailPage() {
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [ticketFilter, setTicketFilter] = useState("");
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
   const [copiedSlug, setCopiedSlug] = useState(false);
   const [selectedRegistration, setSelectedRegistration] =
     useState<EventRegistrationItemDto | null>(null);
@@ -134,7 +134,7 @@ export default function EventDetailPage() {
     refetch: refetchRegistrations,
   } = useEventRegistrations(id, {
     page,
-    limit: 20,
+    limit,
     search: debouncedSearch,
     ticketCategoryId: ticketFilter,
   });
@@ -207,17 +207,10 @@ export default function EventDetailPage() {
   const registrations = registrationsData?.registrations ?? [];
   const pagination = registrationsData?.pagination ?? {
     page: 1,
-    limit: 20,
+    limit,
     total: 0,
     totalPages: 1,
   };
-
-  const rangeStart =
-    pagination.total === 0 ? 0 : (pagination.page - 1) * pagination.limit + 1;
-  const rangeEnd = Math.min(
-    pagination.total,
-    pagination.page * pagination.limit
-  );
 
   const isRefreshing = analyticsFetching || registrationsFetching;
 
@@ -552,16 +545,16 @@ export default function EventDetailPage() {
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-xl border">
-              <table className="w-full min-w-[680px] border-collapse text-left text-sm">
+            <div className="min-h-[280px] w-full overflow-x-auto rounded-xl border bg-white">
+              <table className="w-full min-w-[820px] border-collapse text-left text-sm">
                 <thead className="border-b bg-slate-50 text-xs uppercase tracking-wider text-slate-500">
                   <tr>
-                    <th className="px-4 py-3 font-medium">Registration ID</th>
-                    <th className="px-4 py-3 font-medium">Attendee</th>
-                    <th className="px-4 py-3 font-medium">Phone</th>
-                    <th className="px-4 py-3 font-medium">Ticket Tier</th>
-                    <th className="px-4 py-3 font-medium">Registered At</th>
-                    <th className="px-4 py-3 text-right font-medium">
+                    <th className="min-w-[140px] whitespace-nowrap px-4 py-3 font-medium">Registration ID</th>
+                    <th className="min-w-[200px] px-4 py-3 font-medium">Attendee</th>
+                    <th className="min-w-[130px] whitespace-nowrap px-4 py-3 font-medium">Phone</th>
+                    <th className="min-w-[130px] whitespace-nowrap px-4 py-3 font-medium">Ticket Tier</th>
+                    <th className="min-w-[155px] whitespace-nowrap px-4 py-3 font-medium">Registered At</th>
+                    <th className="min-w-[120px] whitespace-nowrap px-4 py-3 text-right font-medium">
                       Responses
                     </th>
                   </tr>
@@ -607,43 +600,19 @@ export default function EventDetailPage() {
             </div>
           )}
 
-          {pagination.total > 0 && (
-            <div className="flex flex-col items-center justify-between gap-3 pt-1 text-xs text-slate-600 sm:flex-row">
-              <p className="tabular-nums">
-                Showing {rangeStart}–{rangeEnd} of {pagination.total} registrations
-              </p>
-
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={pagination.page <= 1}
-                  onClick={() => setPage((prev) => Math.max(1, prev - 1))}
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                  Prev
-                </Button>
-                <span className="px-2 font-medium tabular-nums text-slate-700">
-                  Page {pagination.page} of {pagination.totalPages}
-                </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={pagination.page >= pagination.totalPages}
-                  onClick={() =>
-                    setPage((prev) =>
-                      Math.min(pagination.totalPages, prev + 1)
-                    )
-                  }
-                >
-                  Next
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-          )}
+          <PaginationControls
+            page={pagination.page}
+            limit={pagination.limit}
+            total={pagination.total}
+            totalPages={pagination.totalPages}
+            itemLabel="registrations"
+            pageSizeOptions={[10, 20, 50]}
+            onPageChange={setPage}
+            onLimitChange={(nextLimit) => {
+              setLimit(nextLimit);
+              setPage(1);
+            }}
+          />
         </CardContent>
       </Card>
 

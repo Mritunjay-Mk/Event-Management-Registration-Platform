@@ -3,13 +3,19 @@ import type { NextFunction, Request, Response } from "express";
 import type {
   ApiResponse,
   AuthOrganization,
+  ForgotPasswordRequestInput,
   LoginInput,
-  SignupInput,
+  OtpIssuedResponse,
+  ResetPasswordWithOtpInput,
+  SignupSendOtpInput,
+  SignupWithOtpInput,
   UpdateOrganizationProfileInput,
+  VerifyResetOtpInput,
 } from "@ems/shared";
 import { uploadBufferToCloudinary } from "../config/cloudinary.js";
 import { AppError } from "../middleware/errorHandler.js";
 import { Organization, type IOrganization } from "../models/Organization.js";
+import { issueOtp, verifyOtpCode } from "../services/otp.js";
 import {
   AUTH_COOKIE_NAME,
   getAuthCookieOptions,
@@ -31,18 +37,57 @@ export function serializeOrganization(org: IOrganization): AuthOrganization {
   };
 }
 
+export async function sendSignupOtp(
+  req: Request,
+  res: Response<ApiResponse<OtpIssuedResponse>>,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const { name, email } = req.body as SignupSendOtpInput;
+
+    const existingOrg = await Organization.findOne({ email }).lean();
+    if (existingOrg) {
+      throw new AppError("An organization with this email already exists", 409);
+    }
+
+    const issued = await issueOtp({
+      email,
+      purpose: "signup",
+      contextLabel: name,
+    });
+
+    res.status(200).json({
+      success: true,
+      data: {
+        ...issued,
+        message: "Verification OTP sent to your email.",
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function signup(
   req: Request,
   res: Response<ApiResponse<{ organization: AuthOrganization }>>,
   next: NextFunction
 ): Promise<void> {
   try {
-    const { name, email, phone, password, description } = req.body as SignupInput;
+    const { name, email, phone, password, description, otp } =
+      req.body as SignupWithOtpInput;
 
     const existingOrg = await Organization.findOne({ email }).lean();
     if (existingOrg) {
       throw new AppError("An organization with this email already exists", 409);
     }
+
+    await verifyOtpCode({
+      email,
+      purpose: "signup",
+      otp,
+      consume: true,
+    });
 
     let logoUrl = "";
     if (req.file) {
@@ -64,6 +109,7 @@ export async function signup(
       description: description ?? "",
       role: "org",
       isActive: true,
+      isEmailVerified: true,
     });
 
     const token = signAuthToken({
@@ -182,6 +228,120 @@ export async function updateProfile(
       success: true,
       data: {
         organization: serializeOrganization(req.org),
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function forgotPassword(
+  req: Request,
+  res: Response<ApiResponse<OtpIssuedResponse>>,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const { email } = req.body as ForgotPasswordRequestInput;
+    const org = await Organization.findOne({ email })
+      .select("name isActive")
+      .lean();
+
+    if (org && org.isActive) {
+      const issued = await issueOtp({
+        email,
+        purpose: "forgot_password",
+        contextLabel: org.name,
+      });
+
+      res.status(200).json({
+        success: true,
+        data: {
+          ...issued,
+          message:
+            "If an organization account exists for this email, a 6-digit verification code has been sent.",
+        },
+      });
+      return;
+    }
+
+    res.status(200).json({
+      success: true,
+      data: {
+        email,
+        expiresInSeconds: 600,
+        resendCooldownSeconds: 60,
+        message:
+          "If an organization account exists for this email, a 6-digit verification code has been sent.",
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function verifyResetOtp(
+  req: Request,
+  res: Response<ApiResponse<{ verified: boolean }>>,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const { email, otp } = req.body as VerifyResetOtpInput;
+    const org = await Organization.findOne({ email }).select("isActive").lean();
+
+    if (!org || !org.isActive) {
+      throw new AppError(
+        "Verification code is invalid or has expired. Please request a new OTP.",
+        400
+      );
+    }
+
+    await verifyOtpCode({
+      email,
+      purpose: "forgot_password",
+      otp,
+      consume: false,
+    });
+
+    res.status(200).json({
+      success: true,
+      data: { verified: true },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function resetPassword(
+  req: Request,
+  res: Response<ApiResponse<{ message: string }>>,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const { email, otp, newPassword } = req.body as ResetPasswordWithOtpInput;
+    const org = await Organization.findOne({ email }).select("+passwordHash");
+
+    if (!org || !org.isActive) {
+      throw new AppError(
+        "Verification code is invalid or has expired. Please request a new OTP.",
+        400
+      );
+    }
+
+    await verifyOtpCode({
+      email,
+      purpose: "forgot_password",
+      otp,
+      consume: true,
+    });
+
+    org.passwordHash = await bcrypt.hash(newPassword, 12);
+    await org.save();
+
+    res.clearCookie(AUTH_COOKIE_NAME, getClearAuthCookieOptions());
+    res.status(200).json({
+      success: true,
+      data: {
+        message: "Password reset successfully. Please sign in with your new password.",
       },
     });
   } catch (error) {

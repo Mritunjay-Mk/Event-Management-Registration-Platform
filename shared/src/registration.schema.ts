@@ -1,11 +1,19 @@
 import { z } from "zod";
+import { otpCodeSchema } from "./auth.schema.js";
 import type { EventMode, EventOrganizerDto } from "./event.schema.js";
 
-export const publicRegisterBodySchema = z.object({
+export const publicSendRegistrationOtpBodySchema = z.object({
   ticketCategoryId: z.string().trim().min(1, "Please select a ticket category"),
   answers: z.record(z.unknown()).default({}),
 });
 
+export const publicRegisterBodySchema = publicSendRegistrationOtpBodySchema.extend({
+  otp: otpCodeSchema,
+});
+
+export type PublicSendRegistrationOtpBodyInput = z.infer<
+  typeof publicSendRegistrationOtpBodySchema
+>;
 export type PublicRegisterBodyInput = z.infer<typeof publicRegisterBodySchema>;
 
 export interface RegistrationConfirmationDto {

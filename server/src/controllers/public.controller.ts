@@ -6,8 +6,10 @@ import {
   getRegistrationAvailability,
   type ApiResponse,
   type EventDto,
+  type OtpIssuedResponse,
   type PublicEventResponse,
   type PublicRegisterBodyInput,
+  type PublicSendRegistrationOtpBodyInput,
   type RegistrationConfirmationDto,
 } from "@ems/shared";
 import { AppError } from "../middleware/errorHandler.js";
@@ -16,6 +18,7 @@ import { Registration, type IRegistration } from "../models/Registration.js";
 import { TicketCategory } from "../models/TicketCategory.js";
 import { upsertContactFromRegistration } from "../services/crm.js";
 import { sendRegistrationConfirmationEmail } from "../services/mailer.js";
+import { issueOtp, verifyOtpCode } from "../services/otp.js";
 import { serializePublicEvent } from "./event.controller.js";
 import { serializeTicket } from "./ticket.controller.js";
 
@@ -101,79 +104,147 @@ export async function getPublicEventBySlug(
   }
 }
 
+async function prepareValidatedPublicRegistration(
+  rawSlug: string | undefined,
+  body: PublicSendRegistrationOtpBodyInput
+) {
+  const slug = rawSlug?.trim().toLowerCase();
+  if (!slug) {
+    throw new AppError("Event not found", 404);
+  }
+
+  const { ticketCategoryId, answers } = body;
+  if (!mongoose.isValidObjectId(ticketCategoryId)) {
+    throw new AppError("Selected ticket category is invalid", 400);
+  }
+
+  const event = await Event.findOne({ slug, status: "published" });
+  if (!event) {
+    throw new AppError("Event not found", 404);
+  }
+
+  const tickets = await TicketCategory.find({ eventId: event._id }).sort({
+    createdAt: 1,
+  });
+  const publicEvent = serializePublicEvent(event);
+  const availability = getRegistrationAvailability(publicEvent, tickets);
+  if (!availability.isOpen) {
+    throw new AppError(availability.message, 400);
+  }
+
+  const selectedTicket = tickets.find(
+    (ticket) => ticket._id.toString() === ticketCategoryId
+  );
+  if (!selectedTicket) {
+    throw new AppError(
+      "Selected ticket category was not found for this event",
+      404
+    );
+  }
+  if (selectedTicket.registeredCount >= selectedTicket.quantity) {
+    throw new AppError(`"${selectedTicket.name}" tickets are sold out`, 400);
+  }
+
+  const dynamicSchema = buildDynamicRegistrationSchema(publicEvent.formFields);
+  const parsedAnswers = dynamicSchema.safeParse(answers ?? {});
+  if (!parsedAnswers.success) {
+    const firstMessage =
+      parsedAnswers.error.errors[0]?.message || "Validation failed";
+    throw new AppError(
+      firstMessage,
+      400,
+      parsedAnswers.error.flatten().fieldErrors
+    );
+  }
+
+  const validatedAnswers = parsedAnswers.data as Record<string, unknown>;
+  const attendeeName = String(validatedAnswers.full_name ?? "").trim();
+  const attendeeEmail = String(validatedAnswers.email ?? "")
+    .trim()
+    .toLowerCase();
+  const attendeePhone = String(validatedAnswers.phone ?? "").trim();
+
+  if (!attendeeName || !attendeeEmail) {
+    throw new AppError("Attendee name and email are required", 400);
+  }
+
+  const existingRegistration = await Registration.exists({
+    eventId: event._id,
+    email: attendeeEmail,
+  });
+  if (existingRegistration) {
+    throw new AppError(
+      "This email is already registered for this event",
+      409
+    );
+  }
+
+  return {
+    event,
+    publicEvent,
+    selectedTicket,
+    validatedAnswers,
+    attendeeName,
+    attendeeEmail,
+    attendeePhone,
+  };
+}
+
+export async function sendEventRegistrationOtp(
+  req: Request,
+  res: Response<ApiResponse<OtpIssuedResponse>>,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const body = req.body as PublicSendRegistrationOtpBodyInput;
+    const { event, attendeeEmail } = await prepareValidatedPublicRegistration(
+      req.params.slug,
+      body
+    );
+
+    const issued = await issueOtp({
+      email: attendeeEmail,
+      purpose: "event_registration",
+      scopeKey: event._id.toString(),
+      contextLabel: event.name,
+    });
+
+    res.status(200).json({
+      success: true,
+      data: {
+        ...issued,
+        message: "Verification OTP sent to your email.",
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function registerForPublicEvent(
   req: Request,
   res: Response<ApiResponse<{ registration: RegistrationConfirmationDto }>>,
   next: NextFunction
 ): Promise<void> {
   try {
-    const slug = req.params.slug?.trim().toLowerCase();
-    if (!slug) {
-      throw new AppError("Event not found", 404);
-    }
+    const body = req.body as PublicRegisterBodyInput;
+    const {
+      event,
+      publicEvent,
+      selectedTicket,
+      validatedAnswers,
+      attendeeName,
+      attendeeEmail,
+      attendeePhone,
+    } = await prepareValidatedPublicRegistration(req.params.slug, body);
 
-    const { ticketCategoryId, answers } = req.body as PublicRegisterBodyInput;
-    if (!mongoose.isValidObjectId(ticketCategoryId)) {
-      throw new AppError("Selected ticket category is invalid", 400);
-    }
-
-    const event = await Event.findOne({ slug, status: "published" });
-    if (!event) {
-      throw new AppError("Event not found", 404);
-    }
-
-    const tickets = await TicketCategory.find({ eventId: event._id }).sort({
-      createdAt: 1,
-    });
-    const publicEvent = serializePublicEvent(event);
-    const availability = getRegistrationAvailability(publicEvent, tickets);
-    if (!availability.isOpen) {
-      throw new AppError(availability.message, 400);
-    }
-
-    const selectedTicket = tickets.find(
-      (ticket) => ticket._id.toString() === ticketCategoryId
-    );
-    if (!selectedTicket) {
-      throw new AppError(
-        "Selected ticket category was not found for this event",
-        404
-      );
-    }
-
-    const dynamicSchema = buildDynamicRegistrationSchema(publicEvent.formFields);
-    const parsedAnswers = dynamicSchema.safeParse(answers ?? {});
-    if (!parsedAnswers.success) {
-      const firstMessage =
-        parsedAnswers.error.errors[0]?.message || "Validation failed";
-      throw new AppError(
-        firstMessage,
-        400,
-        parsedAnswers.error.flatten().fieldErrors
-      );
-    }
-
-    const validatedAnswers = parsedAnswers.data as Record<string, unknown>;
-    const attendeeName = String(validatedAnswers.full_name ?? "").trim();
-    const attendeeEmail = String(validatedAnswers.email ?? "")
-      .trim()
-      .toLowerCase();
-    const attendeePhone = String(validatedAnswers.phone ?? "").trim();
-
-    if (!attendeeName || !attendeeEmail) {
-      throw new AppError("Attendee name and email are required", 400);
-    }
-
-    const existingRegistration = await Registration.exists({
-      eventId: event._id,
+    await verifyOtpCode({
       email: attendeeEmail,
+      purpose: "event_registration",
+      scopeKey: event._id.toString(),
+      otp: body.otp,
+      consume: true,
     });
-    if (existingRegistration) {
-      throw new AppError(
-        "This email is already registered for this event",
-        409
-      );
-    }
 
     const claimedTicket = await TicketCategory.findOneAndUpdate(
       {

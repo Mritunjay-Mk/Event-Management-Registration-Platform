@@ -17,9 +17,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useAuthMe } from "@/hooks/useAuth";
-import { useHealth } from "@/hooks/useHealth";
 
 const PLATFORM_CAPABILITIES = [
   {
@@ -61,7 +59,6 @@ const PLATFORM_CAPABILITIES = [
 ] as const;
 
 export default function HomePage() {
-  const { isLoading, isError } = useHealth();
   const { data: currentOrg } = useAuthMe();
 
   return (
@@ -83,20 +80,6 @@ export default function HomePage() {
           </div>
 
           <div className="flex items-center gap-3">
-            {isLoading ? (
-              <Skeleton className="h-6 w-24 rounded-full" />
-            ) : isError ? (
-              <Badge variant="destructive">Service Offline</Badge>
-            ) : (
-              <Badge
-                variant="secondary"
-                className="gap-1.5 border-emerald-200 bg-emerald-50 text-emerald-700"
-              >
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                System Online
-              </Badge>
-            )}
-
             {currentOrg ? (
               <Button asChild size="sm">
                 <Link to="/dashboard">

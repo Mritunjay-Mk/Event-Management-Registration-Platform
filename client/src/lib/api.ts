@@ -1,7 +1,21 @@
-const API_BASE_URL = (import.meta.env?.VITE_API_URL || "/api").replace(
-  /\/+$/,
-  ""
-);
+function normalizeApiBaseUrl(rawUrl?: string): string {
+  const trimmed = (rawUrl || "/api").trim().replace(/\/+$/, "");
+  if (!trimmed || trimmed === "/api") {
+    return "/api";
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    const parsed = new URL(trimmed);
+    if (parsed.pathname === "" || parsed.pathname === "/") {
+      parsed.pathname = "/api";
+    }
+    return parsed.toString().replace(/\/+$/, "");
+  }
+
+  return trimmed;
+}
+
+const API_BASE_URL = normalizeApiBaseUrl(import.meta.env?.VITE_API_URL);
 
 export type QueryParamValue = string | number | boolean | null | undefined;
 

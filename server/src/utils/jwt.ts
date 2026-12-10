@@ -38,21 +38,23 @@ export function verifyAuthToken(token: string): AuthTokenPayload {
   };
 }
 
-export function getAuthCookieOptions(): CookieOptions {
+function getBaseAuthCookieOptions(): CookieOptions {
+  const sameSite = env.AUTH_COOKIE_SAME_SITE;
   return {
     httpOnly: true,
-    sameSite: "lax",
-    secure: env.NODE_ENV === "production",
+    sameSite,
+    secure: sameSite === "none" ? true : env.NODE_ENV === "production",
     path: "/",
+  };
+}
+
+export function getAuthCookieOptions(): CookieOptions {
+  return {
+    ...getBaseAuthCookieOptions(),
     maxAge: 7 * 24 * 60 * 60 * 1000,
   };
 }
 
 export function getClearAuthCookieOptions(): CookieOptions {
-  return {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: env.NODE_ENV === "production",
-    path: "/",
-  };
+  return getBaseAuthCookieOptions();
 }

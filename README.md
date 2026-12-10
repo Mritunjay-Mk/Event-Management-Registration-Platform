@@ -314,8 +314,10 @@ Validated at startup by `server/src/config/env.ts` using Zod.
 | :--- | :--- | :--- | :--- |
 | `NODE_ENV` | `development` | `production` | Runtime mode (`development` \| `test` \| `production`) |
 | `PORT` | `5000` | Required / platform port | HTTP server port |
-| `CLIENT_URL` | `http://localhost:5173` | Public `https://` origin (no path/query) | CORS origin & campaign unsubscribe base URL |
-| `TRUST_PROXY_HOPS` | `0` | Set to the exact trusted proxy hop count | Express proxy trust setting used for client IP and secure request handling |
+| `CLIENT_URL` | `http://localhost:5173` | Public `https://` origin (no path/query) | Primary CORS origin & campaign unsubscribe base URL |
+| `CORS_ALLOWED_ORIGINS` | `""` | Optional comma-separated HTTPS origins | Additional CORS origins (e.g., custom domain + Vercel URL) |
+| `TRUST_PROXY_HOPS` | `0` (`1` on Render) | Set to trusted proxy hop count | Express proxy trust setting used for client IP and secure request handling |
+| `COOKIE_SAME_SITE` | `auto` | `auto` (`none` cross-site, `lax` same-site) | Auth cookie `SameSite` policy (`auto` \| `lax` \| `strict` \| `none`) |
 | `MONGODB_URI` | `""` | **Required** | MongoDB / MongoDB Atlas connection URI |
 | `JWT_SECRET` | `""` | **Required (`>= 32` chars)** | Signs `ems_token` cookies & campaign unsubscribe HMAC tokens |
 | `CLOUDINARY_CLOUD_NAME` | `""` | **Required with both other Cloudinary values** | Cloudinary cloud name for logo/banner uploads |
@@ -324,8 +326,9 @@ Validated at startup by `server/src/config/env.ts` using Zod.
 | `RESEND_API_KEY` | `""` | **Required real `re_` key** | Sends OTPs, confirmations & campaigns (console fallback is development-only) |
 | `EMAIL_FROM` | `onboarding@resend.dev` | **Verified domain email** | Transactional email sender address |
 | `CAMPAIGN_EMAIL_FROM` | `""` | **Required (valid email)** | Verified sender address for marketing campaigns |
-| `RAZORPAY_KEY_ID` | `""` | **Live key ID required with secret** | Razorpay API key ID (`rzp_test_...` locally; `rzp_live_...` in production) |
+| `RAZORPAY_KEY_ID` | `""` | **Live key ID required with secret** | Razorpay API key ID (`rzp_test_...` locally; `rzp_live_...` in production unless test mode enabled) |
 | `RAZORPAY_KEY_SECRET` | `""` | **Required with key ID** | Razorpay secret key (server-side only; never expose to client) |
+| `RAZORPAY_ALLOW_TEST_IN_PRODUCTION` | `false` | `false` (`true` for staging/test payments) | Allows `rzp_test_` credentials when `NODE_ENV=production` |
 | `NVIDIA_API_KEY` | `""` | **Required real NVIDIA key** | NVIDIA NIM API key for the chatbot; server only |
 | `NVIDIA_MODEL` | `nvidia/nemotron-3.5-bolt-e4b` | Non-empty model ID | NVIDIA NIM model identifier |
 
@@ -368,11 +371,24 @@ npm start
 
 Built-in rate limiters use in-memory storage, so their counters are per process and reset on restart. For multiple server replicas, configure a shared rate-limit store before relying on global abuse limits.
 
+### Split Deployment (Vercel Frontend + Render Backend)
+
+1. **Backend on Render (Web Service)**:
+   - **Root Directory**: Leave blank (repo root — required for npm workspaces `@ems/shared`).
+   - **Build Command**: `npm ci --include=dev && npm run build --workspace=shared && npm run build --workspace=server`
+   - **Start Command**: `npm run start --workspace=server`
+   - **Health Check Path**: `/api/health`
+   - Set `NODE_ENV=production`, `CLIENT_URL=https://<your-frontend>.vercel.app`, `TRUST_PROXY_HOPS=1`, and all required secrets. Keep `COOKIE_SAME_SITE=auto` (automatically sets `SameSite=None; Secure` when `RENDER_EXTERNAL_URL` differs from `CLIENT_URL`). If using test Razorpay keys (`rzp_test_`), also set `RAZORPAY_ALLOW_TEST_IN_PRODUCTION=true`.
+   - Allow Render's outbound traffic in MongoDB Atlas Network Access (`0.0.0.0/0` for dynamic IPs).
+2. **Frontend on Vercel**:
+   - **Root Directory**: Leave blank (repo root); `vercel.json` installs workspaces (`npm ci --include=dev`), runs `npm run build --workspace=client`, serves `client/dist`, and handles React Router SPA rewrites.
+   - Set `VITE_API_URL=https://<your-backend>.onrender.com/api`.
+
 ---
 
 ## Security & Data Protection
 
-- **Authentication & Passwords**: Passwords are hashed with `bcryptjs` (cost 12). Auth JWTs are stored in `httpOnly`, `sameSite: "lax"` cookies (`secure: true` in production) with a 7-day expiry.
+- **Authentication & Passwords**: Passwords are hashed with `bcryptjs` (cost 12). Auth JWTs are stored in `httpOnly` cookies (`secure: true` in production; `sameSite: "lax"` same-origin or `sameSite: "none"` for cross-origin production deploys via `COOKIE_SAME_SITE=auto`) with a 7-day expiry.
 - **OTP Safeguards**: 6-digit OTPs (`crypto.randomInt`) are bcrypt-hashed in MongoDB with a 10-minute TTL, 60-second resend cooldown, and a 5-attempt lockout threshold.
 - **Multi-Tenant Isolation & RBAC**: Every organizer query and mutation is strictly scoped by `req.org._id`, while `/api/admin/*` routes enforce `requireAdmin`. Chatbot tools enforce the same organization isolation and require explicit user intent for mutations.
 - **Tiered Rate Limiting**:

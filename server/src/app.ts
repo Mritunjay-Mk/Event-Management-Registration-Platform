@@ -6,7 +6,7 @@ import cors from "cors";
 import express from "express";
 import helmet from "helmet";
 import { env } from "./config/env.js";
-import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
+import { AppError, errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
 import { apiRateLimiter } from "./middleware/rateLimiter.js";
 import authRoutes from "./routes/auth.routes.js";
 import adminRoutes from "./routes/admin.routes.js";
@@ -48,9 +48,17 @@ app.use(
   })
 );
 
+const allowedOrigins = new Set<string>([env.CLIENT_URL, ...env.CORS_ALLOWED_ORIGINS]);
+
 app.use(
   cors({
-    origin: env.CLIENT_URL,
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.has(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(new AppError("Origin not allowed by CORS", 403));
+    },
     credentials: true,
   })
 );

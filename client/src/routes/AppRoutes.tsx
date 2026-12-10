@@ -22,6 +22,7 @@ const OrganizationProfilePage = lazy(
   () => import("@/pages/OrganizationProfilePage")
 );
 const AdminDashboardPage = lazy(() => import("@/pages/AdminDashboardPage"));
+const SiteManagerPage = lazy(() => import("@/pages/SiteManagerPage"));
 const PublicEventPage = lazy(() => import("@/pages/PublicEventPage"));
 const RegistrationConfirmationPage = lazy(
   () => import("@/pages/RegistrationConfirmationPage")
@@ -34,6 +35,7 @@ export function AppRoutes() {
     <Suspense fallback={<PageLoader />}>
       <Routes>
         <Route path="/" element={<HomePage />} />
+        <Route path="/site-manager" element={<SiteManagerPage />} />
         <Route path="/unsubscribe" element={<UnsubscribePage />} />
         <Route path="/event/:slug" element={<PublicEventPage />} />
         <Route

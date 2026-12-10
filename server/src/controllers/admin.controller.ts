@@ -1,59 +1,97 @@
+import bcrypt from "bcryptjs";
 import type { NextFunction, Request, Response } from "express";
-import mongoose from "mongoose";
 import type {
-  AdminEventItemDto,
+  AdminCreateOrganizationInput,
   AdminEventsQuery,
   AdminEventsResponse,
+  AdminOrganizationDetailResponse,
   AdminOrganizationItemDto,
   AdminOrganizationsQuery,
   AdminOrganizationsResponse,
   AdminOverviewResponse,
+  AdminRegistrationsQuery,
+  AdminRegistrationsResponse,
   AdminToggleOrgStatusInput,
   AdminUpdateEventStatusInput,
+  AdminUpdateOrganizationInput,
   ApiResponse,
+  AuthOrganization,
+  LoginInput,
 } from "@ems/shared";
 import { AppError } from "../middleware/errorHandler.js";
-import { Contact } from "../models/Contact.js";
-import { Event } from "../models/Event.js";
 import { Organization } from "../models/Organization.js";
-import { Registration } from "../models/Registration.js";
-import { TicketCategory } from "../models/TicketCategory.js";
-import { escapeRegex } from "../utils/regex.js";
+import { serializeOrganization } from "./auth.controller.js";
+import {
+  createOrganizationByAdmin,
+  deleteEventByAdmin,
+  deleteOrganizationByAdmin,
+  getOrganizationDetailsForAdmin,
+  getPlatformOverview,
+  listPlatformEvents,
+  listPlatformOrganizations,
+  listPlatformRegistrations,
+  moderateEventByAdmin,
+  updateOrganizationByAdmin,
+} from "../services/admin.service.js";
+import {
+  AUTH_COOKIE_NAME,
+  getAuthCookieOptions,
+  signAuthToken,
+} from "../utils/jwt.js";
+
+export async function adminLogin(
+  req: Request,
+  res: Response<ApiResponse<{ organization: AuthOrganization }>>,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const { email, password } = req.body as LoginInput;
+
+    const org = await Organization.findOne({ email }).select("+passwordHash");
+    if (!org) {
+      throw new AppError("Invalid email or password", 401);
+    }
+
+    const isMatch = await bcrypt.compare(password, org.passwordHash);
+    if (!isMatch) {
+      throw new AppError("Invalid email or password", 401);
+    }
+
+    if (!org.isActive) {
+      throw new AppError("Your account has been deactivated", 403);
+    }
+
+    if (org.role !== "admin") {
+      throw new AppError("Admin access required for Site Manager", 403);
+    }
+
+    const token = signAuthToken({
+      orgId: org._id.toString(),
+      role: org.role,
+    });
+
+    res.cookie(AUTH_COOKIE_NAME, token, getAuthCookieOptions());
+    res.status(200).json({
+      success: true,
+      data: {
+        organization: serializeOrganization(org),
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
 
 export async function getAdminOverview(
-  _req: Request,
+  req: Request,
   res: Response<ApiResponse<{ overview: AdminOverviewResponse }>>,
   next: NextFunction
 ): Promise<void> {
   try {
-    const [
-      totalOrganizations,
-      activeOrganizations,
-      totalEvents,
-      publishedEvents,
-      totalRegistrations,
-      totalContacts,
-    ] = await Promise.all([
-      Organization.countDocuments({}),
-      Organization.countDocuments({ isActive: true }),
-      Event.countDocuments({}),
-      Event.countDocuments({ status: "published" }),
-      Registration.countDocuments({}),
-      Contact.countDocuments({}),
-    ]);
-
+    const overview = await getPlatformOverview(req.org);
     res.status(200).json({
       success: true,
-      data: {
-        overview: {
-          totalOrganizations,
-          activeOrganizations,
-          totalEvents,
-          publishedEvents,
-          totalRegistrations,
-          totalContacts,
-        },
-      },
+      data: { overview },
     });
   } catch (error) {
     next(error);
@@ -67,96 +105,64 @@ export async function listAdminOrganizations(
 ): Promise<void> {
   try {
     const query = req.query as unknown as AdminOrganizationsQuery;
-    const filter: Record<string, unknown> = {};
-
-    if (query.status === "active") {
-      filter.isActive = true;
-    } else if (query.status === "inactive") {
-      filter.isActive = false;
-    }
-
-    if (query.search) {
-      const escaped = escapeRegex(query.search);
-      const pattern = { $regex: escaped, $options: "i" };
-      filter.$or = [{ name: pattern }, { email: pattern }, { phone: pattern }];
-    }
-
-    const skip = (query.page - 1) * query.limit;
-
-    const [total, orgDocs] = await Promise.all([
-      Organization.countDocuments(filter),
-      Organization.find(filter)
-        .select("-passwordHash")
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(query.limit)
-        .lean(),
-    ]);
-
-    const orgIds = orgDocs.map((org) => org._id);
-    const orgEvents =
-      orgIds.length > 0
-        ? await Event.find({ orgId: { $in: orgIds } })
-            .select("_id orgId")
-            .lean()
-        : [];
-
-    const eventsCountByOrg = new Map<string, number>();
-    const eventToOrg = new Map<string, string>();
-    const eventIds: mongoose.Types.ObjectId[] = [];
-
-    for (const evt of orgEvents) {
-      const oid = evt.orgId.toString();
-      eventsCountByOrg.set(oid, (eventsCountByOrg.get(oid) ?? 0) + 1);
-      eventToOrg.set(evt._id.toString(), oid);
-      eventIds.push(evt._id);
-    }
-
-    const regsCountByOrg = new Map<string, number>();
-    if (eventIds.length > 0) {
-      const regCounts = await Registration.aggregate<{
-        _id: mongoose.Types.ObjectId;
-        count: number;
-      }>([
-        { $match: { eventId: { $in: eventIds } } },
-        { $group: { _id: "$eventId", count: { $sum: 1 } } },
-      ]);
-
-      for (const row of regCounts) {
-        const oid = eventToOrg.get(row._id.toString());
-        if (oid) {
-          regsCountByOrg.set(oid, (regsCountByOrg.get(oid) ?? 0) + row.count);
-        }
-      }
-    }
-
-    const organizations: AdminOrganizationItemDto[] = orgDocs.map((org) => {
-      const oid = org._id.toString();
-      return {
-        id: oid,
-        name: org.name,
-        email: org.email,
-        phone: org.phone,
-        logoUrl: org.logoUrl,
-        role: org.role,
-        isActive: org.isActive,
-        eventsCount: eventsCountByOrg.get(oid) ?? 0,
-        registrationsCount: regsCountByOrg.get(oid) ?? 0,
-        createdAt: new Date(org.createdAt).toISOString(),
-      };
-    });
-
+    const data = await listPlatformOrganizations(req.org, query);
     res.status(200).json({
       success: true,
-      data: {
-        organizations,
-        pagination: {
-          page: query.page,
-          limit: query.limit,
-          total,
-          totalPages: Math.max(1, Math.ceil(total / query.limit)),
-        },
-      },
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getAdminOrganizationDetail(
+  req: Request,
+  res: Response<ApiResponse<AdminOrganizationDetailResponse>>,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const data = await getOrganizationDetailsForAdmin(req.org, req.params.id);
+    res.status(200).json({
+      success: true,
+      data,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function createAdminOrganization(
+  req: Request,
+  res: Response<ApiResponse<{ organization: AdminOrganizationItemDto }>>,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const input = req.body as AdminCreateOrganizationInput;
+    const organization = await createOrganizationByAdmin(req.org, input);
+    res.status(201).json({
+      success: true,
+      data: { organization },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function updateAdminOrganization(
+  req: Request,
+  res: Response<ApiResponse<{ organization: AdminOrganizationItemDto }>>,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const updates = req.body as AdminUpdateOrganizationInput;
+    const organization = await updateOrganizationByAdmin(
+      req.org,
+      req.params.id,
+      updates
+    );
+    res.status(200).json({
+      success: true,
+      data: { organization },
     });
   } catch (error) {
     next(error);
@@ -171,39 +177,43 @@ export async function toggleOrganizationStatus(
   next: NextFunction
 ): Promise<void> {
   try {
-    if (!req.org) {
-      throw new AppError("Authentication required", 401);
-    }
-
-    const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
-      throw new AppError("Organization not found", 404);
-    }
-
     const { isActive } = req.body as AdminToggleOrgStatusInput;
-    const targetOrg = await Organization.findById(id).select("-passwordHash");
-    if (!targetOrg) {
-      throw new AppError("Organization not found", 404);
-    }
-
-    if (targetOrg._id.equals(req.org._id) && !isActive) {
-      throw new AppError(
-        "You cannot deactivate your own admin account",
-        400
-      );
-    }
-
-    targetOrg.isActive = isActive;
-    await targetOrg.save();
-
+    const updated = await updateOrganizationByAdmin(req.org, req.params.id, {
+      isActive,
+    });
     res.status(200).json({
       success: true,
       data: {
         organization: {
-          id: targetOrg._id.toString(),
-          isActive: targetOrg.isActive,
+          id: updated.id,
+          isActive: updated.isActive,
         },
       },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function deleteAdminOrganization(
+  req: Request,
+  res: Response<
+    ApiResponse<{
+      deleted: {
+        id: string;
+        name: string;
+        email: string;
+        deletedEventsCount: number;
+      };
+    }>
+  >,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const deleted = await deleteOrganizationByAdmin(req.org, req.params.id);
+    res.status(200).json({
+      success: true,
+      data: { deleted },
     });
   } catch (error) {
     next(error);
@@ -217,82 +227,10 @@ export async function listAdminEvents(
 ): Promise<void> {
   try {
     const query = req.query as unknown as AdminEventsQuery;
-    const filter: Record<string, unknown> = {};
-
-    if (query.status && query.status !== "all") {
-      filter.status = query.status;
-    }
-
-    if (query.search) {
-      const escaped = escapeRegex(query.search);
-      const pattern = { $regex: escaped, $options: "i" };
-      filter.$or = [
-        { name: pattern },
-        { category: pattern },
-        { slug: pattern },
-        { venue: pattern },
-      ];
-    }
-
-    const skip = (query.page - 1) * query.limit;
-
-    const [total, eventDocs] = await Promise.all([
-      Event.countDocuments(filter),
-      Event.find(filter)
-        .select(
-          "_id name slug orgId category date status registrationsClosed createdAt"
-        )
-        .populate<{ orgId: { _id: mongoose.Types.ObjectId; name: string } | null }>(
-          "orgId",
-          "name"
-        )
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(query.limit)
-        .lean(),
-    ]);
-
-    const eventIds = eventDocs.map((evt) => evt._id);
-    const regCounts =
-      eventIds.length > 0
-        ? await Registration.aggregate<{
-            _id: mongoose.Types.ObjectId;
-            count: number;
-          }>([
-            { $match: { eventId: { $in: eventIds } } },
-            { $group: { _id: "$eventId", count: { $sum: 1 } } },
-          ])
-        : [];
-
-    const regCountMap = new Map(
-      regCounts.map((row) => [row._id.toString(), row.count])
-    );
-
-    const events: AdminEventItemDto[] = eventDocs.map((evt) => ({
-      id: evt._id.toString(),
-      name: evt.name,
-      slug: evt.slug,
-      orgId: evt.orgId?._id?.toString() ?? String(evt.orgId ?? ""),
-      orgName: evt.orgId?.name ?? "Organization",
-      category: evt.category,
-      date: evt.date ? new Date(evt.date).toISOString() : null,
-      status: evt.status,
-      registrationsClosed: evt.registrationsClosed,
-      registrationsCount: regCountMap.get(evt._id.toString()) ?? 0,
-      createdAt: new Date(evt.createdAt).toISOString(),
-    }));
-
+    const data = await listPlatformEvents(req.org, query);
     res.status(200).json({
       success: true,
-      data: {
-        events,
-        pagination: {
-          page: query.page,
-          limit: query.limit,
-          total,
-          totalPages: Math.max(1, Math.ceil(total / query.limit)),
-        },
-      },
+      data,
     });
   } catch (error) {
     next(error);
@@ -301,44 +239,57 @@ export async function listAdminEvents(
 
 export async function moderateAdminEventStatus(
   req: Request,
-  res: Response<ApiResponse<{ event: { id: string; status: string } }>>,
+  res: Response<
+    ApiResponse<{
+      event: {
+        id: string;
+        name: string;
+        status: string;
+        registrationsClosed: boolean;
+      };
+    }>
+  >,
   next: NextFunction
 ): Promise<void> {
   try {
-    const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
-      throw new AppError("Event not found", 404);
-    }
-
-    const { status } = req.body as AdminUpdateEventStatusInput;
-    const event = await Event.findById(id);
-    if (!event) {
-      throw new AppError("Event not found", 404);
-    }
-
-    if (status === "published") {
-      const ticketCount = await TicketCategory.countDocuments({
-        eventId: event._id,
-      });
-      if (ticketCount === 0) {
-        throw new AppError(
-          "Cannot publish an event that has no ticket categories",
-          400
-        );
-      }
-    }
-
-    event.status = status;
-    await event.save();
-
+    const input = req.body as AdminUpdateEventStatusInput;
+    const event = await moderateEventByAdmin(req.org, req.params.id, input);
     res.status(200).json({
       success: true,
-      data: {
-        event: {
-          id: event._id.toString(),
-          status: event.status,
-        },
-      },
+      data: { event },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function deleteAdminEvent(
+  req: Request,
+  res: Response<ApiResponse<{ deleted: { id: string; name: string } }>>,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const deleted = await deleteEventByAdmin(req.org, req.params.id);
+    res.status(200).json({
+      success: true,
+      data: { deleted },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function listAdminRegistrations(
+  req: Request,
+  res: Response<ApiResponse<AdminRegistrationsResponse>>,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const query = req.query as unknown as AdminRegistrationsQuery;
+    const data = await listPlatformRegistrations(req.org, query);
+    res.status(200).json({
+      success: true,
+      data,
     });
   } catch (error) {
     next(error);

@@ -174,8 +174,8 @@ export function DashboardLayout() {
             ? [
                 ...navItems,
                 {
-                  label: "Admin Panel",
-                  to: "/dashboard/admin",
+                  label: "Site Manager",
+                  to: "/site-manager",
                   icon: ShieldCheck,
                 },
               ]

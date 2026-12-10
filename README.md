@@ -76,7 +76,7 @@ Event Management System/
 │       ├── middleware/          # requireAuth, requireAdmin, rateLimiter, upload, validate, errorHandler
 │       ├── services/            # otp, mailer, crm upsert, slug generator, campaignUnsubscribe
 │       ├── utils/               # jwt, csv (formula-safe), date (IST helpers), eventDate, regex
-│       └── scripts/makeAdmin.ts # CLI script to promote an organization to platform admin
+│       ├── scripts/             # makeAdmin.ts & seedAdmin.ts CLI admin management scripts
 └── client/
     ├── .env.example             # Optional VITE_API_URL for split-origin deployments
     ├── public/vendor/lekhani/   # Offline Romanized Hinglish -> Devanagari speech transliterator
@@ -125,14 +125,16 @@ Organizers build events in a guided 6-step workflow (`/dashboard/events/new` and
 - **Email Campaigns (`/dashboard/campaigns`)**: Segment opted-in contacts (`emailMarketingConsent: true`) by status and tag, save campaign drafts, and send batches of 5 emails (up to 100 recipients per campaign) via Resend with HMAC-signed unsubscribe links (`/unsubscribe?token=...`).
 
 ### 6. Multilingual AI Chatbot & Knowledge Base Learning
-- **Floating Assistant (`ChatbotWidget`)**: Powered by **NVIDIA NIM** (`nvidia/nemotron-3.5-bolt-e4b` by default) with server-side tool execution.
+- **Floating Assistant (`ChatbotWidget`)**: Powered by **NVIDIA NIM** (`nvidia/nemotron-3.5-bolt-e4b` by default) with server-side tool execution and **3-tier Role-Based Access Control (RBAC)** verified from MongoDB on every request:
+  - **Guest (`!org`)**: Can ONLY search published events (`find_public_events`) and book public tickets. Strictly blocked from organizer/admin mutations or private data access.
+  - **Organizer (`role: "org"`)**: Can manage only their own organization's events, ticket tiers, registration settings, dashboard metrics, CRM contacts/notes, and campaign drafts. Blocked from cross-organization and admin actions.
+  - **Site Manager Admin (`role: "admin"`)**: Strictly a single Site Manager admin account on the platform, with full tools to view platform overview stats, inspect registered organizations and their event counts, create organizer accounts, update/delete organizations (with two-step confirmation), list/moderate/delete any platform event, and inspect registrations.
 - **Multilingual & Voice Support**: Understands and replies in **English**, **Hindi (Devanagari)**, and **Romanized Hinglish**. Supports browser Speech-to-Text (`SpeechRecognition`) and Text-to-Speech (`speechSynthesis` enhanced with offline Lekhani Hinglish-to-Devanagari transliteration for `hi-IN` voices).
-- **Guest Capabilities**: Search published events and complete full ticket bookings (including OTP and Razorpay payment) directly inside chat.
-- **Organizer Capabilities**: Query dashboard stats, registration counts, and ticket inventory; create/update/publish/delete events; add/update ticket tiers; update registration settings; search/create CRM contacts and notes; and draft/send email campaigns with explicit confirmation prompts.
 - **Chatbot Learning (`/dashboard/chatbot-learning`)**: Automatically captures visible page headings and control labels (excluding passwords and form inputs) for context, and lets organizers save up to 100 organization-specific Q&A notes via the in-chat **Teach** button or Learning page.
 
-### 7. Platform Admin Oversight
-- **Admin Dashboard (`/dashboard/admin`)**: Protected by `requireAdmin` RBAC middleware. Provides platform-wide counts, organization search/filtering with account activation/deactivation controls, and global event moderation.
+### 7. Platform Admin & Site Manager (`/site-manager`)
+- **Dedicated Site Manager Portal (`/site-manager`)** & **Dashboard Admin Panel (`/dashboard/admin`)**: Protected on the backend by `POST /api/admin/login` (enforcing `role === "admin"` before issuing cookies) and `requireAuth` + `requireAdmin` middleware.
+- **Full Organizer CRUD & Event Counts**: View all registered organizations with their total/published event counts, registration counts, and CRM counts; inspect an organization's created events; create new organizer accounts (`role: "org"`, enforcing a single Site Manager admin); edit, activate/deactivate, or cascade-delete organizations; moderate or delete platform events; and browse attendee registrations.
 
 ---
 
@@ -227,7 +229,7 @@ All API routes are mounted under `/api` in `server/src/app.ts` and return a unif
 | **Campaigns** | `/api/campaigns` | `GET /`, `GET /audience`, `POST /`, `POST /:id/send` | `requireAuth` |
 | **Chatbot** | `/api/chatbot` | `POST /chat` (`optionalOrgAuth`), `GET /knowledge`, `POST /knowledge`, `DELETE /knowledge/:id` | Optional / `requireAuth` |
 | **Public** | `/api/public` | `GET /events/search`, `GET /events/:slug`, `POST /events/:slug/send-otp`, `POST /events/:slug/payment-order`, `POST /events/:slug/register`, `GET /events/:slug/registrations/:registrationId`, `POST /campaigns/unsubscribe` | Public |
-| **Admin** | `/api/admin` | `GET /overview`, `GET /organizations`, `PATCH /organizations/:id/status`, `GET /events`, `PATCH /events/:id/status` | `requireAuth` + `requireAdmin` |
+| **Admin** | `/api/admin` | `POST /login`, `GET /overview`, `GET /organizations`, `GET /organizations/:id`, `POST /organizations`, `PATCH /organizations/:id`, `PATCH /organizations/:id/status`, `DELETE /organizations/:id`, `GET /events`, `PATCH /events/:id/status`, `DELETE /events/:id`, `GET /registrations` | Public (`/login` admin-only) / `requireAuth` + `requireAdmin` |
 
 ---
 
@@ -252,7 +254,7 @@ Defined in `client/src/routes/AppRoutes.tsx`:
 | **Protected** | `/dashboard/campaigns` | `CampaignsPage` (Opt-in campaign composer & delivery logs) |
 | **Protected** | `/dashboard/chatbot-learning` | `ChatbotLearningPage` (Manage chatbot Q&A knowledge notes) |
 | **Protected** | `/dashboard/profile` | `OrganizationProfilePage` (Org details & logo settings) |
-| **Admin Only** | `/dashboard/admin` | `AdminDashboardPage` (Platform moderation & metrics) |
+| **Admin Only** | `/site-manager`, `/dashboard/admin` | `SiteManagerPage` (Dedicated Admin Sign-In & Site Manager Console), `AdminDashboardPage` |
 
 ---
 
@@ -289,10 +291,14 @@ npm run dev
 - **Backend (Express + `tsx watch`)**: `http://localhost:5000`
 - **Health Check**: `http://localhost:5000/api/health`
 
-### 4. Promote an Organization to Platform Admin
-After signing up an organization account, promote it to `admin` role via the CLI helper:
+### 4. Seed or Promote a Platform Admin
+Create or update a Site Manager admin account directly in MongoDB (or promote an existing organization):
 
 ```bash
+# Create or update an admin account
+npm run admin:seed --workspace=server -- --email=admin@example.com --password=YourStrongPassword
+
+# Or promote an already registered organization
 npm run admin:promote --workspace=server -- your-org-email@example.com
 ```
 

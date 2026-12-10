@@ -14,6 +14,13 @@ if (fs.existsSync(serverEnvPath)) {
   dotenv.config();
 }
 
+function isValidEmailAddressOrDisplaySender(value: string): boolean {
+  const trimmed = value.trim();
+  const angleMatch = /^[^<>]*<([^<>]+)>$/.exec(trimmed);
+  const emailPart = angleMatch ? angleMatch[1]!.trim() : trimmed;
+  return z.string().email().safeParse(emailPart).success;
+}
+
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(5000),
@@ -28,8 +35,8 @@ const envSchema = z.object({
   CLOUDINARY_API_KEY: z.string().optional().default(""),
   CLOUDINARY_API_SECRET: z.string().optional().default(""),
   RESEND_API_KEY: z.string().optional().default(""),
-  EMAIL_FROM: z.string().trim().email().default("onboarding@resend.dev"),
-  CAMPAIGN_EMAIL_FROM: z.string().trim().default("").refine((value) => value === "" || z.string().email().safeParse(value).success, "Enter a valid campaign sender address"),
+  EMAIL_FROM: z.string().trim().default("onboarding@resend.dev").refine(isValidEmailAddressOrDisplaySender, "Invalid email sender address"),
+  CAMPAIGN_EMAIL_FROM: z.string().trim().default("").refine((value) => value === "" || isValidEmailAddressOrDisplaySender(value), "Enter a valid campaign sender address"),
   RAZORPAY_KEY_ID: z.string().optional().default(""),
   RAZORPAY_KEY_SECRET: z.string().optional().default(""),
   NVIDIA_API_KEY: z.string().optional().default(""),

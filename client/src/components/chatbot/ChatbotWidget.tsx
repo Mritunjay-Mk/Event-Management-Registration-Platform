@@ -118,6 +118,10 @@ function isEventCreationCancellation(text: string): boolean {
 }
 
 function isTicketBookingRequest(text: string): boolean {
+  if (/\b(?:organi[sz]ations?|orgs?|site[- ]?manager|admin)\b/i.test(text)) return false;
+  if (/\b(?:who|kon|kaun|how many|kitne|kitna|kitni|count|total|create|delete|update|list|show|dikhao|batao|dekho|view|check|detail|details)\b/i.test(text) && !/\b(?:book|buy|purchase|reserve)\b/i.test(text)) {
+    return false;
+  }
   const mentionsTicket = /\b(?:ticket|tickets|seat|seats|pass|event)\b/i.test(text);
   const requestsAction = /\b(?:book|register|reserve|buy|chahiye|lena|lelo|kharid|karna|krna|book\s+kar|register\s+kar)\b/i.test(text);
   return mentionsTicket && requestsAction;
@@ -356,9 +360,9 @@ async function loadRazorpay(): Promise<void> {
 }
 
 function MessageText({ text }: { text: string }) {
-  const parts = text.split(/(\/(?:event\/[a-z0-9-]+(?:\/confirmation\/[a-z0-9-]+)?|dashboard(?:\/events(?:\/(?:new|[a-f0-9]+(?:\/(?:wizard|preview))?)?)?|\/(?:contacts|campaigns|chatbot-learning|profile))?|login))/gi);
-  return <>{parts.map((part, index) => /^\/(?:event\/[a-z0-9-]+(?:\/confirmation\/[a-z0-9-]+)?|dashboard(?:\/events(?:\/(?:new|[a-f0-9]+(?:\/(?:wizard|preview))?)?)?|\/(?:contacts|campaigns|chatbot-learning|profile))?|login)$/i.test(part)
-    ? <Link key={`${part}-${index}`} to={part} className="font-semibold text-indigo-700 underline">{part.includes("/confirmation/") ? "View booking confirmation" : part.startsWith("/event/") ? "Open event registration" : part === "/login" ? "Sign in" : part.includes("/chatbot-learning") ? "Open chatbot learning" : part.includes("/contacts") ? "Open contacts" : part.includes("/campaigns") ? "Open email campaigns" : part.includes("/profile") ? "Open organization profile" : part.startsWith("/dashboard/events") ? "Open event management" : "Open dashboard"}</Link>
+  const parts = text.split(/(\/(?:site-manager|event\/[a-z0-9-]+(?:\/confirmation\/[a-z0-9-]+)?|dashboard(?:\/events(?:\/(?:new|[a-f0-9]+(?:\/(?:wizard|preview))?)?)?|\/(?:contacts|campaigns|chatbot-learning|profile))?|login))/gi);
+  return <>{parts.map((part, index) => /^\/(?:site-manager|event\/[a-z0-9-]+(?:\/confirmation\/[a-z0-9-]+)?|dashboard(?:\/events(?:\/(?:new|[a-f0-9]+(?:\/(?:wizard|preview))?)?)?|\/(?:contacts|campaigns|chatbot-learning|profile))?|login)$/i.test(part)
+    ? <Link key={`${part}-${index}`} to={part} className="font-semibold text-indigo-700 underline">{part === "/site-manager" ? "Open Site Manager" : part.includes("/confirmation/") ? "View booking confirmation" : part.startsWith("/event/") ? "Open event registration" : part === "/login" ? "Sign in" : part.includes("/chatbot-learning") ? "Open chatbot learning" : part.includes("/contacts") ? "Open contacts" : part.includes("/campaigns") ? "Open email campaigns" : part.includes("/profile") ? "Open organization profile" : part.startsWith("/dashboard/events") ? "Open event management" : "Open dashboard"}</Link>
     : <span key={index}>{part}</span>)}</>;
 }
 
@@ -474,7 +478,23 @@ export function ChatbotWidget() {
     queryClient.invalidateQueries({ queryKey: ["contacts"] }),
     queryClient.invalidateQueries({ queryKey: ["contact"] }),
     queryClient.invalidateQueries({ queryKey: ["campaigns"] }),
+    ...(user?.role === "admin" ? [queryClient.invalidateQueries({ queryKey: ["admin"] })] : []),
   ]);
+
+  useEffect(() => {
+    // Clear privileged in-progress wizards whenever auth identity or role changes.
+    setEventDraft(null);
+    setWizardReview(false);
+    setWizardStep(0);
+    setPublishOptions(null);
+    setTicketTierWizard(null);
+    setDeleteOptions(null);
+    setPendingDeletion(null);
+    setPendingEventUpdate(null);
+    setCampaignOptions(null);
+    setPendingCampaignSend(null);
+    setLearningDraft(null);
+  }, [user?.id, user?.role]);
 
   useEffect(() => {
     const capturePage = () => setPageContext(getAutomaticPageContext(location.pathname, user?.id ?? "guest"));
@@ -1317,6 +1337,9 @@ export function ChatbotWidget() {
     // Without this guard, short answers such as "VIP", "publish", or an event
     // name can be mistaken for a new global action and discard the current step.
     const hasActiveTask = Boolean(eventDraft || booking || ticketTierWizard);
+    const isAdmin = user?.role === "admin";
+    const isAdminPlatformIntent =
+      /\b(?:organi[sz]ations?|orgs?|account|accounts|platform|site[- ]?manager|registered)\b/i.test(text);
 
     if (!hasActiveTask && isCampaignSendRequest(text)) {
       setBooking(null);
@@ -1332,7 +1355,7 @@ export function ChatbotWidget() {
       return;
     }
 
-    if (!hasActiveTask && isDirectDeleteRequest(text)) {
+    if (!hasActiveTask && !isAdmin && !isAdminPlatformIntent && isDirectDeleteRequest(text)) {
       setBooking(null);
       setTicketTierWizard(null);
       setEventDraft(null);
@@ -1345,7 +1368,7 @@ export function ChatbotWidget() {
     }
 
     const requestedEventUpdate = getDirectEventUpdate(text);
-    if (!hasActiveTask && requestedEventUpdate) {
+    if (!hasActiveTask && !isAdmin && !isAdminPlatformIntent && requestedEventUpdate) {
       setBooking(null);
       setTicketTierWizard(null);
       setEventDraft(null);
@@ -1368,7 +1391,7 @@ export function ChatbotWidget() {
       return;
     }
 
-    if (!hasActiveTask && isTicketInventoryRequest(text)) {
+    if (!hasActiveTask && !isAdminPlatformIntent && !(isAdmin && !/\b(?:my|mere|meri|apne)\b/i.test(text)) && isTicketInventoryRequest(text)) {
       setEventDraft(null);
       setWizardReview(false);
       setPublishOptions(null);
@@ -1380,7 +1403,7 @@ export function ChatbotWidget() {
       return;
     }
 
-    if (!hasActiveTask && isDirectPublishRequest(text)) {
+    if (!hasActiveTask && !isAdmin && !isAdminPlatformIntent && isDirectPublishRequest(text)) {
       setEventDraft(null);
       setWizardReview(false);
       setWizardStep(0);
@@ -1622,7 +1645,12 @@ export function ChatbotWidget() {
         <header className="flex shrink-0 items-center justify-between bg-indigo-700 px-4 py-3 text-white sm:px-5">
           <div className="flex items-center gap-3">
             <span className="grid h-11 w-11 place-items-center overflow-hidden rounded-full bg-white"><img src={chatbotLogo} alt="" className="h-full w-full object-cover" /></span>
-            <h2 className="text-xl font-bold tracking-wide">EventCraft</h2>
+            <div>
+              <h2 className="text-xl font-bold tracking-wide leading-tight">EventCraft</h2>
+              <span className="inline-block rounded-full bg-indigo-800/90 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-indigo-100">
+                {user?.role === "admin" ? "Site Manager Admin" : user ? "Organizer" : "Guest"}
+              </span>
+            </div>
           </div>
           <button type="button" onClick={() => setOpen(false)} className="grid h-10 w-10 place-items-center rounded-full transition hover:bg-indigo-800" aria-label="Close chatbot"><ChevronDown size={28} /></button>
         </header>

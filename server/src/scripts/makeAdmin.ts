@@ -18,17 +18,29 @@ try {
     throw new Error("Database connection unavailable");
   }
 
-  const org = await Organization.findOneAndUpdate(
-    { email: rawEmail },
-    { $set: { role: "admin", isActive: true } },
-    { new: true }
-  );
+  const existingAdmin = await Organization.findOne({
+    role: "admin",
+    email: { $ne: rawEmail },
+  }).select("name email");
 
-  if (!org) {
-    console.error(`[admin] No organization found with email: ${rawEmail}`);
+  if (existingAdmin) {
+    console.error(
+      `[admin] A Site Manager admin already exists (${existingAdmin.email}). Only one Site Manager admin is allowed.`
+    );
     process.exitCode = 1;
   } else {
-    console.log(`[admin] Promoted "${org.name}" (${org.email}) to admin.`);
+    const org = await Organization.findOneAndUpdate(
+      { email: rawEmail },
+      { $set: { role: "admin", isActive: true } },
+      { new: true }
+    );
+
+    if (!org) {
+      console.error(`[admin] No organization found with email: ${rawEmail}`);
+      process.exitCode = 1;
+    } else {
+      console.log(`[admin] Promoted "${org.name}" (${org.email}) to admin.`);
+    }
   }
 } finally {
   if (conn) {

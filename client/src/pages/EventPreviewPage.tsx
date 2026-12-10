@@ -65,7 +65,7 @@ export default function EventPreviewPage() {
       : event;
 
   const activeTemplate =
-    templateOverride ?? previewEvent.landingPage.template ?? "classic";
+    templateOverride ?? previewEvent.landingPage.template ?? "modern";
 
   return (
     <div className="min-h-screen">

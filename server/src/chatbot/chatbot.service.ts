@@ -10,6 +10,7 @@ import { TicketCategory } from "../models/TicketCategory.js";
 import { env } from "../config/env.js";
 import { AppError } from "../middleware/errorHandler.js";
 import { generateUniqueEventSlug } from "../services/slug.js";
+import { formatEventDate, parseEventDate } from "../utils/eventDate.js";
 import { getStartOfTodayIST } from "../utils/date.js";
 import type { ChatbotMessageInput } from "./chatbot.schema.js";
 
@@ -19,9 +20,9 @@ type NvidiaMessage = { role: "system" | "user" | "assistant" | "tool"; content: 
 const tools = [
   { type: "function", function: { name: "get_dashboard_overview", description: "Summarize dashboard statistics for the signed-in organization only: event statuses, registrations, ticket capacity, and CRM contacts. Never include attendee identities.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
   { type: "function", function: { name: "list_my_events", description: "List only the currently authenticated organization's events. Call this only for a signed-in organizer asking about their events.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
-  { type: "function", function: { name: "get_my_registration_counts", description: "Get aggregate registration and attendee counts for today (India time) across the signed-in organizer's own events. Use for questions like how many registered today. Never return attendee names or contact details. Optionally filter by part of an event name.", parameters: { type: "object", properties: { eventName: { type: "string", description: "Optional event name or part of its name" } }, additionalProperties: false } } },
+  { type: "function", function: { name: "get_my_registration_counts", description: "Get aggregate registration and attendee counts across the signed-in organizer's own events. Defaults to today (India time); set period to all_time for lifetime totals. Never return attendee names or contact details. Optionally filter by part of an event name.", parameters: { type: "object", properties: { eventName: { type: "string", description: "Optional event name or part of its name" }, period: { type: "string", enum: ["today", "all_time"] } }, additionalProperties: false } } },
   { type: "function", function: { name: "get_my_ticket_inventory", description: "Check total capacity, claimed seats, and available seats for ticket categories belonging only to the signed-in organizer's events. Use for questions about VIP/general/other seat counts. Optionally filter by event name and ticket category name.", parameters: { type: "object", properties: { eventName: { type: "string", description: "Optional event name or part of its name" }, ticketName: { type: "string", description: "Optional ticket category name or part of its name, such as VIP" } }, additionalProperties: false } } },
-  { type: "function", function: { name: "create_event_draft", description: "Create an unpublished draft event for the signed-in organization. Ask for missing required details, including whether they want the Classic or Modern landing page, one question at a time. Only call after the organizer clearly confirms creation.", parameters: { type: "object", required: ["name", "description", "category", "template", "date", "startTime", "endTime", "mode"], properties: { name: { type: "string" }, description: { type: "string" }, category: { type: "string" }, template: { type: "string", enum: ["classic", "modern"] }, date: { type: "string", description: "ISO date/time" }, startTime: { type: "string", description: "24-hour HH:MM" }, endTime: { type: "string", description: "24-hour HH:MM" }, mode: { type: "string", enum: ["online", "offline"] }, venue: { type: "string" }, onlineLink: { type: "string" }, contactInfo: { type: "string" } }, additionalProperties: false } } },
+  { type: "function", function: { name: "create_event_draft", description: "Create an unpublished draft event for the signed-in organization. Ask for missing required details one at a time. Use the Modern template by default; choose Classic only if the organizer requests it. Only call after the organizer clearly asks to create the event.", parameters: { type: "object", required: ["name", "description", "category", "date", "startTime", "endTime", "mode"], properties: { name: { type: "string" }, description: { type: "string" }, category: { type: "string" }, template: { type: "string", enum: ["classic", "modern"] }, date: { type: "string", description: "ISO date/time" }, startTime: { type: "string", description: "24-hour HH:MM" }, endTime: { type: "string", description: "24-hour HH:MM" }, mode: { type: "string", enum: ["online", "offline"] }, venue: { type: "string" }, onlineLink: { type: "string" }, contactInfo: { type: "string" } }, additionalProperties: false } } },
   { type: "function", function: { name: "publish_my_event", description: "Publish one of the signed-in organizer's own events only when the user explicitly asks. Identify the event by its name, never ask the user for an ID. The event must already have at least one ticket category.", parameters: { type: "object", required: ["eventName"], properties: { eventName: { type: "string", description: "The exact event name mentioned in the conversation" } }, additionalProperties: false } } },
   { type: "function", function: { name: "add_ticket_tier", description: "Add a ticket category to an event owned by the signed-in organization. Only call after explicit organizer confirmation. Price is INR; use zero for a free tier.", parameters: { type: "object", required: ["eventId", "name", "quantity", "price"], properties: { eventId: { type: "string", description: "An event ID returned by list_my_events" }, name: { type: "string" }, description: { type: "string" }, quantity: { type: "number" }, price: { type: "number" } }, additionalProperties: false } } },
   { type: "function", function: { name: "update_my_event", description: "Update one basic detail of an event owned by the signed-in organization. Ask one question at a time for missing details. Identify events by name, never show IDs.", parameters: { type: "object", required: ["eventName", "field", "value"], properties: { eventName: { type: "string" }, field: { type: "string", enum: ["name", "description", "category", "date", "startTime", "endTime", "mode", "venue", "onlineLink", "contactInfo"] }, value: { type: "string" } }, additionalProperties: false } } },
@@ -74,6 +75,82 @@ function getReplyLanguageInstruction(userMessage: string): string {
   if (language === "hindi") return "MANDATORY reply language: HINDI in Devanagari script. Write the whole reply in Hindi. Do not answer in English or Hinglish. Preserve names and URLs only.";
   if (language === "hinglish") return "MANDATORY reply language: HINGLISH (Hindi with English words written in Latin/Roman letters). Write the whole reply in Romanized Hinglish. Do not use Devanagari and do not switch to English-only. Preserve names and URLs only.";
   return "MANDATORY reply language: ENGLISH. Write the whole reply in English. Do not use Hindi or Hinglish. Preserve names and URLs only.";
+}
+
+function isActiveEventCountQuestion(userMessage: string): boolean {
+  return /\b(?:how many|count|total|kitne|kitna|kitni)\b.*\b(?:active|published|live)\b.*\b(?:event|events)\b|\b(?:active|published|live)\b.*\b(?:event|events)\b.*\b(?:how many|count|total|kitne|kitna|kitni)\b|(?:कितने|कितनी|कितना|कुल).*(?:सक्रिय|पब्लिश|लाइव).*(?:इवेंट|कार्यक्रम)/iu.test(userMessage);
+}
+
+function isRegistrationCountQuestion(userMessage: string): boolean {
+  const asksForCount = /\b(?:how many|count|total|number|kitne|kitna|kitni|aaj|today)\b|(?:कितने|कितनी|कितना|कुल|आज)/iu.test(userMessage);
+  const mentionsRegistrations = /\b(?:registration|registrations|signup|signups|attendee|attendees)\b|रजिस्ट्रेशन|पंजीकरण/i.test(userMessage);
+  return asksForCount && mentionsRegistrations;
+}
+
+function isCampaignCountQuestion(userMessage: string): boolean {
+  return /\b(?:how many|count|total|number|kitne|kitna|kitni|kitne\s+hai)\b|(?:कितने|कितनी|कितना|कुल)/iu.test(userMessage)
+    && /\b(?:campaign|campaigns|email campaign|email campaigns)\b|कैंपेन|कैम्पेन/iu.test(userMessage);
+}
+
+function isContactCountQuestion(userMessage: string): boolean {
+  return /\b(?:how many|count|total|number|kitne|kitna|kitni)\b|(?:कितने|कितनी|कितना|कुल)/iu.test(userMessage)
+    && /\b(?:contacts|contact|crm contacts|leads)\b|संपर्क|कॉन्टैक्ट|लीड्स/iu.test(userMessage);
+}
+
+function isTotalEventCountQuestion(userMessage: string): boolean {
+  if (isActiveEventCountQuestion(userMessage) || isRegistrationCountQuestion(userMessage)) return false;
+  return /\b(?:how many|count|total|number|kitne|kitna|kitni)\b|(?:कितने|कितनी|कितना|कुल)/iu.test(userMessage)
+    && /\b(?:events|event)\b|इवेंट|कार्यक्रम/iu.test(userMessage);
+}
+
+function isIdentityQuestion(userMessage: string): boolean {
+  return /\bwho\s+(?:am\s+i|i\s+am)\b|\bwhat\s+(?:is|\x27s)\s+my\s+(?:organization|organisation|org|company)\s+name\b|\b(?:meri|mere|hamari|hamare)\s+(?:organization|organisation|org|company)\s+(?:ka|ki|ke)\s+naam\b|\b(?:mai|main|mein)\s+(?:kaun|kon)\s+(?:hu|hoon|hun)\b|मैं\s+कौन\s+हूँ|मेरा\s+संगठन\s+कौन\s+सा\s+है|मेरी\s+संस्था\s+का\s+नाम/i.test(userMessage);
+}
+
+function isDeniedOrExplanatoryRequest(userMessage: string): boolean {
+  if (/\b(?:how|why|can i|could i|should i|do i|kaise|kyun)\b/i.test(userMessage)) return true;
+  const actionWords = "create|make|add|start|update|change|rename|edit|open|close|enable|disable|set|save|write|record|banao|bnao|bana|bna|banana|badal";
+  return new RegExp(`\\b(?:don't|dont|do not|never|not yet|cannot|can't|nahi|nahin|nhi|mat)\\b.{0,60}\\b(?:${actionWords})\\b|\\b(?:${actionWords})\\b.{0,40}\\b(?:not|nahi|nahin|nhi|mat)\\b|नहीं.{0,40}(?:बन|जोड़|बदल|अपडेट|खोल|बंद)|(?:बन|जोड़|बदल|अपडेट|खोल|बंद).{0,40}नहीं|मत.{0,40}(?:बन|जोड़|बदल|पब्लिश|अपडेट)`, "i").test(userMessage);
+}
+
+function hasExplicitActionIntent(userMessage: string, actionPattern: RegExp): boolean {
+  return actionPattern.test(userMessage) && !isDeniedOrExplanatoryRequest(userMessage);
+}
+
+function getRegistrationEventSearchPhrase(userMessage: string): string {
+  const ignoredWords = new Set([
+    "a", "an", "the", "is", "are", "was", "were", "do", "does", "did", "have", "has", "had", "get", "got", "came", "come", "in", "for", "on", "at", "of", "to", "me", "my", "our", "today", "aaj", "abhi", "apne", "paas", "pass", "how", "many", "count", "total", "number", "registration", "registrations", "signup", "signups", "attendee", "attendees", "event", "events", "registered", "registration", "registrations", "received", "happened", "people", "person", "per", "each", "all", "overall", "hue", "huye", "hui", "aaye", "aaya", "aayi", "kitne", "kitna", "kitni", "hai", "hain", "tha", "thi", "the", "mein", "me", "par", "ke", "ki", "ka", "ko", "se", "liye", "kya", "batao", "bataiye", "mujhe", "mujhko", "mere", "meri", "aapke", "aapka", "aapki", "hamare", "hamari", "apa", "में", "आज", "कितने", "कितनी", "कितना", "रजिस्ट्रेशन", "पंजीकरण", "हुए", "हुई", "आए", "आया", "आई", "इवेंट", "कार्यक्रम", "का", "की", "के", "में", "पर", "कुल",
+  ]);
+  return (userMessage.toLocaleLowerCase("en-IN").match(/[a-z0-9\u0900-\u097f]+/gu) ?? [])
+    .filter((word) => !ignoredWords.has(word))
+    .join(" ");
+}
+
+function registrationCountReply(eventName: string | null, count: number, language: ReplyLanguage, period: "today" | "all_time"): string {
+  const periodHinglish = period === "today" ? "aaj" : "ab tak";
+  const periodHindi = period === "today" ? "आज" : "अब तक";
+  const periodEnglish = period === "today" ? "today" : "in total";
+  if (language === "hindi") return eventName
+    ? `${periodHindi} “${eventName}” इवेंट में ${count} रजिस्ट्रेशन हुए।`
+    : `${periodHindi} कुल ${count} रजिस्ट्रेशन हुए।`;
+  if (language === "hinglish") return eventName
+    ? `${periodHinglish} “${eventName}” event mein ${count} registrations aaye hain.`
+    : `${periodHinglish} total ${count} registrations aaye hain.`;
+  return eventName
+    ? `The “${eventName}” event had ${count} registration${count === 1 ? "" : "s"} ${periodEnglish}.`
+    : `There were ${count} registrations ${periodEnglish}.`;
+}
+
+function activeEventCountReply(count: number, language: ReplyLanguage): string {
+  if (language === "hindi") return count === 0
+    ? "अभी आपका कोई इवेंट सक्रिय नहीं है।"
+    : `अभी आपके ${count} इवेंट सक्रिय हैं।`;
+  if (language === "hinglish") return count === 0
+    ? "Abhi aapka koi event active nahi hai."
+    : `Abhi aapke ${count} active events hain.`;
+  return count === 0
+    ? "You don’t have any active published events right now."
+    : `You currently have ${count} active published event${count === 1 ? "" : "s"}.`;
 }
 
 function responseUsesLanguage(response: string, language: ReplyLanguage): boolean {
@@ -158,27 +235,34 @@ async function runTool(call: ToolCall, org?: IOrganization, userMessage = ""): P
 
   if (call.name === "get_my_registration_counts") {
     const eventName = String(call.args.eventName ?? "").trim().slice(0, 100);
+    const period = call.args.period === "all_time" ? "all_time" : "today";
+    const normalizedEventName = eventName.replace(/\bevents?\b/gi, " ").replace(/\s+/g, " ").trim() || eventName;
     const eventFilter: Record<string, unknown> = { orgId: org._id };
-    if (eventName) {
-      const escapedEventName = eventName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (normalizedEventName) {
+      const escapedEventName = normalizedEventName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       eventFilter.name = { $regex: escapedEventName, $options: "i" };
     }
     const organizationEvents = await Event.find(eventFilter).select("name").lean();
     const todayStartIst = getStartOfTodayIST();
     const tomorrowStartIst = new Date(todayStartIst.getTime() + 24 * 60 * 60 * 1000);
-    const todayLabel = new Intl.DateTimeFormat("en-IN", { dateStyle: "long", timeZone: "Asia/Kolkata" }).format(new Date());
+    const todayLabel = period === "today"
+      ? new Intl.DateTimeFormat("en-IN", { dateStyle: "long", timeZone: "Asia/Kolkata" }).format(new Date())
+      : "all time";
     if (organizationEvents.length === 0) {
       return { date: todayLabel, totalRegistrations: 0, totalAttendees: 0, events: [], ...(eventName ? { message: "No matching event was found in your organization." } : {}) };
     }
+    const registrationMatch: Record<string, unknown> = { eventId: { $in: organizationEvents.map((event) => event._id) } };
+    if (period === "today") registrationMatch.createdAt = { $gte: todayStartIst, $lt: tomorrowStartIst };
     const registrationCounts = await Registration.aggregate<{ _id: mongoose.Types.ObjectId; registrations: number; attendees: number }>([
-      { $match: { eventId: { $in: organizationEvents.map((event) => event._id) }, createdAt: { $gte: todayStartIst, $lt: tomorrowStartIst } } },
+      { $match: registrationMatch },
       { $group: { _id: "$eventId", registrations: { $sum: 1 }, attendees: { $sum: { $ifNull: ["$quantity", 1] } } } },
     ]);
     const countsByEventId = new Map(registrationCounts.map((item) => [item._id.toString(), item]));
-    const eventCounts = organizationEvents.map((event) => {
+    const allEventCounts = organizationEvents.map((event) => {
       const counts = countsByEventId.get(event._id.toString());
       return { name: event.name, registrations: counts?.registrations ?? 0, attendees: counts?.attendees ?? 0 };
-    }).filter((event) => event.registrations > 0);
+    });
+    const eventCounts = eventName ? allEventCounts : allEventCounts.filter((event) => event.registrations > 0);
     return {
       date: todayLabel,
       totalRegistrations: registrationCounts.reduce((total, item) => total + item.registrations, 0),
@@ -236,6 +320,9 @@ async function runTool(call: ToolCall, org?: IOrganization, userMessage = ""): P
   }
 
   if (call.name === "update_my_event") {
+    if (!hasExplicitActionIntent(userMessage, /\b(?:update|change|rename|edit|set|badal|badlo|badliye|change\s+kar|update\s+kar)\b|बदल(?:ें|ो)|अपडेट\s+कर(?:ें|ो)/i)) {
+      throw new AppError("Please clearly ask me to change or update an event detail.", 400);
+    }
     const event = await findOwnedEventByName(String(call.args.eventName ?? ""), org);
     const fieldName = String(call.args.field ?? "");
     const newValue = String(call.args.value ?? "");
@@ -251,7 +338,10 @@ async function runTool(call: ToolCall, org?: IOrganization, userMessage = ""): P
     }
     if (update.description !== undefined) event.description = update.description;
     if (update.category !== undefined) event.category = update.category;
-    if (update.date !== undefined) event.date = new Date(update.date);
+    if (update.date !== undefined) {
+      event.date = parseEventDate(update.date);
+      event.dateFormatted = formatEventDate(update.date);
+    }
     if (update.startTime !== undefined) event.startTime = update.startTime;
     if (update.endTime !== undefined) event.endTime = update.endTime;
     if (update.mode !== undefined) event.mode = update.mode;
@@ -265,6 +355,9 @@ async function runTool(call: ToolCall, org?: IOrganization, userMessage = ""): P
   }
 
   if (call.name === "update_my_registration_settings") {
+    if (!hasExplicitActionIntent(userMessage, /\b(?:open|close|start|stop|enable|disable|change|update|set|band|chalu|kholo|khol|badal)\b.{0,50}\b(?:registration|sign.?ups?)\b|\b(?:registration|sign.?ups?)\b.{0,50}\b(?:open|close|start|stop|enable|disable|change|update|set|band|chalu|kholo|khol|badal)\b|(?:registration|रजिस्ट्रेशन).{0,45}(?:बंद|चालू|खोल)|(?:बंद|चालू|खोल).{0,45}(?:registration|रजिस्ट्रेशन)/i)) {
+      throw new AppError("Please clearly ask me to change the event registration settings.", 400);
+    }
     const event = await findOwnedEventByName(String(call.args.eventName ?? ""), org);
     const validatedSettings = eventRegistrationSettingsSchema.safeParse(call.args.settings);
     if (!validatedSettings.success) throw new AppError(validatedSettings.error.issues[0]?.message || "Check the registration settings.", 400);
@@ -283,6 +376,9 @@ async function runTool(call: ToolCall, org?: IOrganization, userMessage = ""): P
   }
 
   if (call.name === "update_my_ticket_tier") {
+    if (!hasExplicitActionIntent(userMessage, /\b(?:update|change|rename|edit|set|badal)\b.{0,80}\b(?:ticket|tier|price|capacity|seats?)\b|\b(?:ticket|tier|price|capacity)\b.{0,80}\b(?:update|change|rename|edit|set|badal)\b|(?:टिकट|कीमत|क्षमता).{0,40}(?:बदल|अपडेट)|(?:बदल|अपडेट).{0,40}(?:टिकट|कीमत|क्षमता)/i)) {
+      throw new AppError("Please clearly ask me to change a ticket category or its price/capacity.", 400);
+    }
     const event = await findOwnedEventByName(String(call.args.eventName ?? ""), org);
     const ticketName = String(call.args.ticketName ?? "").trim().slice(0, 80);
     const escapedTicketName = ticketName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -326,6 +422,9 @@ async function runTool(call: ToolCall, org?: IOrganization, userMessage = ""): P
   }
 
   if (call.name === "create_my_contact") {
+    if (!hasExplicitActionIntent(userMessage, /\b(?:create|add|save)\b.{0,50}\b(?:contact|crm entry|lead)\b|\b(?:contact|crm entry|lead)\b.{0,50}\b(?:create|add|save|banao|bnao)\b|(?:संपर्क|कॉन्टैक्ट).{0,40}(?:जोड़|बना)/i)) {
+      throw new AppError("Please clearly ask me to add a contact to your CRM.", 400);
+    }
     const parsedContact = createContactSchema.safeParse({ ...call.args, emailMarketingConsent: call.args.emailMarketingConsent === true });
     if (!parsedContact.success) throw new AppError(parsedContact.error.issues[0]?.message || "Check the contact details.", 400);
     if (parsedContact.data.emailMarketingConsent && !/\b(opted in|gave consent|consented|agreed to (?:marketing )?emails|permission to email)\b/i.test(userMessage)) {
@@ -344,6 +443,9 @@ async function runTool(call: ToolCall, org?: IOrganization, userMessage = ""): P
   }
 
   if (call.name === "add_my_contact_note") {
+    if (!hasExplicitActionIntent(userMessage, /\b(?:add|write|save|record)\b.{0,40}\bnote\b|\bnote\b.{0,40}\b(?:add|write|save|record)\b|(?:नोट).{0,30}(?:जोड़|लिख|दर्ज)/i)) {
+      throw new AppError("Please clearly ask me to add a note to that contact.", 400);
+    }
     const contactQuery = String(call.args.contact ?? "").trim().slice(0, 120);
     const parsedNote = addContactNoteSchema.safeParse({ text: call.args.note });
     if (!parsedNote.success) throw new AppError(parsedNote.error.issues[0]?.message || "Enter a short note.", 400);
@@ -378,6 +480,9 @@ async function runTool(call: ToolCall, org?: IOrganization, userMessage = ""): P
   }
 
   if (call.name === "create_my_campaign_draft") {
+    if (!hasExplicitActionIntent(userMessage, /\b(?:create|write|save|draft|banao|bnao|banana)\b.{0,50}\b(?:campaign|newsletter|email update)\b|\b(?:campaign|newsletter|email update)\b.{0,50}\b(?:create|write|save|draft|banao|bnao|banana)\b|(?:कैंपेन|कैम्पेन).{0,40}(?:बना|लिख)/i)) {
+      throw new AppError("Please clearly ask me to create a campaign draft.", 400);
+    }
     const parsedCampaign = createCampaignSchema.safeParse(call.args);
     if (!parsedCampaign.success) throw new AppError(parsedCampaign.error.issues[0]?.message || "Check the campaign details.", 400);
     const campaign = await EmailCampaign.create({ orgId: org._id, ...parsedCampaign.data, status: "draft" });
@@ -385,7 +490,7 @@ async function runTool(call: ToolCall, org?: IOrganization, userMessage = ""): P
   }
 
   if (call.name === "publish_my_event") {
-    if (!/\b(publish|go live|make (?:it|the event|my event) live|put (?:it|the event) live|launch)\b/i.test(userMessage) || /\b(don't|do not|never|not yet|cannot|can't|unable to|how do i|can i|should i)\b/i.test(userMessage)) {
+    if (!/\b(publish|go live|make (?:it|the event|my event) live|put (?:it|the event) live|launch)\b/i.test(userMessage) || isDeniedOrExplanatoryRequest(userMessage)) {
       return { published: false, reason: "Wait until the organizer clearly asks to publish this event." };
     }
     const eventName = String(call.args.eventName ?? "").trim().slice(0, 120);
@@ -404,8 +509,12 @@ async function runTool(call: ToolCall, org?: IOrganization, userMessage = ""): P
   }
 
   if (call.name === "create_event_draft") {
+    if (!hasExplicitActionIntent(userMessage, /\b(?:create|make|add|start)\b.{0,50}\b(?:event|draft)\b|\b(?:event|draft)\b.{0,50}\b(?:create|make|add|start|banao|bnao|bana\s+do|bna\s+do|banana)\b|(?:इवेंट|कार्यक्रम|ड्राफ्ट).{0,50}(?:बनाओ|बनाएं|बनाइए|बनाना|जोड़ो|जोड़ें)/i)) {
+      throw new AppError("Please clearly ask me to create an event draft before I save one.", 400);
+    }
     const parsed = eventBasicDetailsSchema.safeParse({
       ...call.args,
+      template: call.args.template === "classic" ? "classic" : "modern",
       organizer: eventContext(org),
       contactInfo: typeof call.args.contactInfo === "string" ? call.args.contactInfo : "",
     });
@@ -418,7 +527,8 @@ async function runTool(call: ToolCall, org?: IOrganization, userMessage = ""): P
       slug,
       description: input.description,
       category: input.category,
-      date: new Date(input.date),
+      date: parseEventDate(input.date),
+      dateFormatted: formatEventDate(input.date),
       startTime: input.startTime,
       endTime: input.endTime,
       mode: input.mode,
@@ -445,6 +555,9 @@ async function runTool(call: ToolCall, org?: IOrganization, userMessage = ""): P
   }
 
   if (call.name === "add_ticket_tier") {
+    if (!hasExplicitActionIntent(userMessage, /\b(?:add|create|make)\b.{0,50}\b(?:ticket|category|tier)\b|\b(?:ticket|category|tier)\b.{0,50}\b(?:add|create|make|banao|bnao)\b|(?:टिकट|कैटेगरी|श्रेणी).{0,40}(?:बनाओ|बनाएं|जोड़ो|जोड़ें)/i)) {
+      throw new AppError("Please clearly ask me to add a ticket category.", 400);
+    }
     const eventId = String(call.args.eventId ?? "");
     if (!mongoose.isValidObjectId(eventId)) throw new AppError("Select one of your events before adding a ticket.", 400);
     const event = await Event.findOne({ _id: eventId, orgId: org._id });
@@ -490,7 +603,100 @@ async function generate(messages: NvidiaMessage[], allowTools: boolean) {
   return payload.choices?.[0]?.message;
 }
 
-export async function generateChatbotReply(input: ChatbotMessageInput, org?: IOrganization): Promise<string> {
+export async function generateChatbotReply(input: ChatbotMessageInput, org?: IOrganization, metadata?: { dataChanged: boolean }): Promise<string> {
+  if (isIdentityQuestion(input.message)) {
+    const language = detectReplyLanguage(input.message);
+    if (org) {
+      if (language === "hindi") return `आप “${org.name}” संगठन के साइन-इन ऑर्गनाइज़र हैं।`;
+      if (language === "hinglish") return `Aap “${org.name}” organization ke signed-in organizer hain.`;
+      return `You’re signed in as an organizer for “${org.name}”.`;
+    }
+    if (language === "hindi") return "आप EventCraft को गेस्ट के रूप में इस्तेमाल कर रहे हैं और किसी संगठन में साइन इन नहीं हैं।";
+    if (language === "hinglish") return "Aap EventCraft ko guest ke roop mein use kar rahe hain aur kisi organization mein sign in nahi hain.";
+    return "You’re using EventCraft as a guest and aren’t signed in to an organization.";
+  }
+  if (isActiveEventCountQuestion(input.message)) {
+    if (!org) {
+      const language = detectReplyLanguage(input.message);
+      if (language === "hindi") return "अपने इवेंट देखने के लिए पहले अपने ऑर्गनाइज़र अकाउंट में साइन इन करें।";
+      if (language === "hinglish") return "Apne events ka count dekhne ke liye pehle organizer account mein sign in kijiye.";
+      return "Please sign in to your organizer account to see your event count.";
+    }
+    const activeEventCount = await Event.countDocuments({ orgId: org._id, status: "published" });
+    return activeEventCountReply(activeEventCount, detectReplyLanguage(input.message));
+  }
+  if (isCampaignCountQuestion(input.message)) {
+    const language = detectReplyLanguage(input.message);
+    if (!org) {
+      if (language === "hindi") return "अपने कैंपेन की संख्या देखने के लिए ऑर्गनाइज़र अकाउंट में साइन इन करें।";
+      if (language === "hinglish") return "Apne campaigns ki ginti dekhne ke liye organizer account mein sign in kijiye.";
+      return "Please sign in to your organizer account to see your campaign count.";
+    }
+    const [totalCampaigns, draftCampaigns] = await Promise.all([
+      EmailCampaign.countDocuments({ orgId: org._id }),
+      EmailCampaign.countDocuments({ orgId: org._id, status: "draft" }),
+    ]);
+    if (language === "hindi") return `आपके पास कुल ${totalCampaigns} कैंपेन हैं, जिनमें ${draftCampaigns} ड्राफ़्ट हैं।`;
+    if (language === "hinglish") return `Aapke paas total ${totalCampaigns} campaigns hain, jinmein ${draftCampaigns} drafts hain.`;
+    return `You have ${totalCampaigns} campaigns, including ${draftCampaigns} drafts.`;
+  }
+  if (isContactCountQuestion(input.message)) {
+    const language = detectReplyLanguage(input.message);
+    if (!org) {
+      if (language === "hindi") return "अपने CRM संपर्कों की संख्या देखने के लिए ऑर्गनाइज़र अकाउंट में साइन इन करें।";
+      if (language === "hinglish") return "Apne CRM contacts ki ginti dekhne ke liye organizer account mein sign in kijiye.";
+      return "Please sign in to your organizer account to see your contact count.";
+    }
+    const contactCount = await Contact.countDocuments({ orgId: org._id });
+    if (language === "hindi") return `आपके CRM में ${contactCount} संपर्क हैं।`;
+    if (language === "hinglish") return `Aapke CRM mein ${contactCount} contacts hain.`;
+    return `You have ${contactCount} contacts in your CRM.`;
+  }
+  if (isTotalEventCountQuestion(input.message)) {
+    const language = detectReplyLanguage(input.message);
+    if (!org) {
+      if (language === "hindi") return "अपने इवेंट की संख्या देखने के लिए ऑर्गनाइज़र अकाउंट में साइन इन करें।";
+      if (language === "hinglish") return "Apne events ki ginti dekhne ke liye organizer account mein sign in kijiye.";
+      return "Please sign in to your organizer account to see your event count.";
+    }
+    const organizationEvents = await Event.find({ orgId: org._id }).select("status").lean();
+    const publishedCount = organizationEvents.filter((event) => event.status === "published").length;
+    const draftCount = organizationEvents.filter((event) => event.status === "draft").length;
+    const unpublishedCount = organizationEvents.filter((event) => event.status === "unpublished").length;
+    const cancelledCount = organizationEvents.filter((event) => event.status === "cancelled").length;
+    if (language === "hindi") return `आपके पास कुल ${organizationEvents.length} इवेंट हैं: ${publishedCount} प्रकाशित, ${draftCount} ड्राफ़्ट, ${unpublishedCount} अप्रकाशित और ${cancelledCount} रद्द।`;
+    if (language === "hinglish") return `Aapke paas total ${organizationEvents.length} events hain: ${publishedCount} published, ${draftCount} drafts, ${unpublishedCount} unpublished aur ${cancelledCount} cancelled.`;
+    return `You have ${organizationEvents.length} events: ${publishedCount} published, ${draftCount} drafts, ${unpublishedCount} unpublished, and ${cancelledCount} cancelled.`;
+  }
+  if (isRegistrationCountQuestion(input.message)) {
+    const language = detectReplyLanguage(input.message);
+    if (!org) {
+      if (language === "hindi") return "रजिस्ट्रेशन की संख्या देखने के लिए अपने ऑर्गनाइज़र अकाउंट में साइन इन करें।";
+      if (language === "hinglish") return "Registration count dekhne ke liye apne organizer account mein sign in kijiye.";
+      return "Please sign in to your organizer account to see registration counts.";
+    }
+    const requestedEvent = getRegistrationEventSearchPhrase(input.message);
+    const period = /\b(?:today|aaj)\b|आज/u.test(input.message) ? "today" : "all_time";
+    const counts = await runTool({ id: "registration-count", name: "get_my_registration_counts", args: { eventName: requestedEvent, period } }, org, input.message) as {
+      totalRegistrations?: number;
+      events?: Array<{ name: string; registrations: number }>;
+      message?: string;
+    };
+    const matchingEvents = counts.events ?? [];
+    if (requestedEvent && matchingEvents.length === 0) {
+      if (language === "hindi") return `मुझे “${requestedEvent}” नाम का इवेंट नहीं मिला। कृपया इवेंट का नाम बताइए।`;
+      if (language === "hinglish") return `Mujhe “${requestedEvent}” naam ka event nahi mila. Event ka naam bataiye.`;
+      return `I couldn’t find an event matching “${requestedEvent}”. Please tell me its name.`;
+    }
+    if (requestedEvent && matchingEvents.length > 1) {
+      const names = matchingEvents.map((event) => `“${event.name}” (${event.registrations})`).join(", ");
+      if (language === "hindi") return `इस नाम से कई इवेंट मिले: ${names}। आप किस इवेंट की संख्या जानना चाहते हैं?`;
+      if (language === "hinglish") return `Is naam se kai events mile: ${names}. Aap kis event ka count jaan-na chahte hain?`;
+      return `I found several matching events: ${names}. Which one do you mean?`;
+    }
+    const event = requestedEvent ? matchingEvents[0] : undefined;
+    return registrationCountReply(event?.name ?? null, event?.registrations ?? counts.totalRegistrations ?? 0, language, period);
+  }
   if (!env.NVIDIA_API_KEY) throw new AppError("AI chatbot is not configured. Set NVIDIA_API_KEY on the server.", 503);
   const relevantKnowledge = org ? await ChatbotKnowledge.find({ orgId: org._id }).select("question answer pagePath").sort({ updatedAt: -1 }).limit(100).lean() : [];
   const searchWords = new Set(input.message.toLowerCase().match(/[a-z0-9\u0900-\u097f]{3,}/g) ?? []);
@@ -516,14 +722,47 @@ export async function generateChatbotReply(input: ChatbotMessageInput, org?: IOr
   if (!calls.length) return alignResponseLanguage(result?.content?.trim() || "I couldn't form a response. Could you rephrase that?", input.message);
 
   messages.push({ role: "assistant", content: result?.content ?? null, tool_calls: calls.map((call) => ({ id: call.id, type: "function", function: { name: call.name, arguments: JSON.stringify(call.args) } })) });
+  const toolFailures: string[] = [];
+  let publishSuccess: { event: string; registrationPath: string } | null = null;
+  let ambiguousPublishMatches: string[] | null = null;
   for (const call of calls) {
     try {
       const response = await runTool(call, org, input.message);
       messages.push({ role: "tool", tool_call_id: call.id, name: call.name, content: JSON.stringify({ result: response }) });
+      if (response && typeof response === "object") {
+        const resultData = response as Record<string, unknown>;
+        if (["created", "updated", "published", "saved", "sent", "deleted"].some((key) => resultData[key] === true)) {
+          if (metadata) metadata.dataChanged = true;
+        }
+        if (call.name === "publish_my_event") {
+          if (resultData.published === true && typeof resultData.event === "string" && typeof resultData.registrationPath === "string") {
+            publishSuccess = { event: resultData.event, registrationPath: resultData.registrationPath };
+          } else if (resultData.published === false && resultData.ambiguous === true && Array.isArray(resultData.matches)) {
+            ambiguousPublishMatches = resultData.matches.flatMap((match) => match && typeof match === "object" && "name" in match && typeof match.name === "string" ? [match.name] : []);
+          } else if (resultData.published === false && typeof resultData.reason === "string") {
+            toolFailures.push(resultData.reason);
+          }
+        }
+        if (resultData.created === false) {
+          const errors = Array.isArray(resultData.errors) ? resultData.errors.filter((error): error is string => typeof error === "string") : [];
+          const details = Array.isArray(resultData.missingOrInvalid) ? resultData.missingOrInvalid.filter((error): error is string => typeof error === "string") : [];
+          toolFailures.push(...errors, ...details);
+        }
+      }
     } catch (error) {
       const message = error instanceof AppError ? error.message : "The action could not be completed.";
       messages.push({ role: "tool", tool_call_id: call.id, name: call.name, content: JSON.stringify({ error: message }) });
+      toolFailures.push(message);
     }
+  }
+  if (ambiguousPublishMatches?.length) {
+    return alignResponseLanguage(`I found more than one event matching that name: ${ambiguousPublishMatches.join(", ")}. Which event should I publish?`, input.message);
+  }
+  if (toolFailures.length) {
+    return alignResponseLanguage(`I couldn't complete that action. ${toolFailures.join(" ")}`, input.message);
+  }
+  if (publishSuccess) {
+    return alignResponseLanguage(`“${publishSuccess.event}” is now published. Open its public page: ${publishSuccess.registrationPath}`, input.message);
   }
   const final = await generate(messages, false);
   return alignResponseLanguage(final?.content?.trim() || "Done. Check the dashboard for the result.", input.message);

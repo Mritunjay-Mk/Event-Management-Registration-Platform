@@ -87,7 +87,7 @@ export function EventLandingPage({
 }: EventLandingPageProps) {
   const reducedMotion = usePrefersReducedMotion();
   const { landingPage } = event;
-  const activeTemplate = template ?? landingPage.template ?? "classic";
+  const activeTemplate = template ?? landingPage.template ?? "modern";
   const primaryColor = landingPage.theme?.primaryColor || "#4f46e5";
   const bgColor = landingPage.theme?.bgColor || "#ffffff";
   const fontKey =

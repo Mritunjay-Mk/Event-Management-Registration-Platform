@@ -55,6 +55,7 @@ export interface IEvent extends Document {
   description: string;
   category: string;
   date?: Date;
+  dateFormatted?: string;
   startTime: string;
   endTime: string;
   mode: EventMode;
@@ -163,6 +164,7 @@ const eventSchema = new Schema<IEvent>(
     description: { type: String, default: "" },
     category: { type: String, default: "" },
     date: { type: Date },
+    dateFormatted: { type: String, trim: true, match: /^\d{2}-\d{2}-\d{4}$/ },
     startTime: { type: String, default: "" },
     endTime: { type: String, default: "" },
     mode: {

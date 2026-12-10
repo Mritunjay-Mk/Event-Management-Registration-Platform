@@ -85,6 +85,7 @@ export interface EventDto {
   description: string;
   category: string;
   date: string | null;
+  dateFormatted?: string | null;
   startTime: string;
   endTime: string;
   mode: EventMode;
@@ -156,12 +157,21 @@ export const eventBasicDetailsBaseSchema = z.object({
     .trim()
     .min(2, "Select or enter an event category")
     .max(60),
-  template: z.enum(["classic", "modern"]).optional().default("classic"),
+  template: z.enum(["classic", "modern"]).optional().default("modern"),
   date: z
     .string()
     .trim()
     .min(1, "Event date is required")
-    .refine((val) => !Number.isNaN(Date.parse(val)), "Enter a valid event date"),
+    .refine((val) => {
+      const dayMonthYear = /^(\d{1,2})[\s./-](\d{1,2})[\s./-](\d{4})$/.exec(val)
+        ?? /^(\d{2})(\d{2})(\d{4})$/.exec(val);
+      if (!dayMonthYear) return !Number.isNaN(Date.parse(val));
+      const day = Number(dayMonthYear[1]);
+      const month = Number(dayMonthYear[2]);
+      const year = Number(dayMonthYear[3]);
+      const parsedDate = new Date(Date.UTC(year, month - 1, day));
+      return parsedDate.getUTCFullYear() === year && parsedDate.getUTCMonth() === month - 1 && parsedDate.getUTCDate() === day;
+    }, "Enter a valid event date (DD-MM-YYYY)"),
   startTime: z
     .string()
     .trim()

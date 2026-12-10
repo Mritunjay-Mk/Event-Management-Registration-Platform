@@ -21,12 +21,13 @@ function serializeKnowledgeEntry(entry: { _id: { toString(): string }; question:
 
 export async function postChatbotMessage(
   req: Request,
-  res: Response<ApiResponse<{ response: string }>>,
+  res: Response<ApiResponse<{ response: string; dataChanged: boolean }>>,
   next: NextFunction
 ): Promise<void> {
   try {
-    const response = await generateChatbotReply(req.body as ChatbotMessageInput, req.org);
-    res.status(200).json({ success: true, data: { response } });
+    const metadata = { dataChanged: false };
+    const response = await generateChatbotReply(req.body as ChatbotMessageInput, req.org, metadata);
+    res.status(200).json({ success: true, data: { response, dataChanged: metadata.dataChanged } });
   } catch (error) {
     next(error);
   }

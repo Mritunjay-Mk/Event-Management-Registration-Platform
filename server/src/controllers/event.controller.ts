@@ -19,6 +19,7 @@ import { Event, type IEvent } from "../models/Event.js";
 import { Registration } from "../models/Registration.js";
 import { TicketCategory } from "../models/TicketCategory.js";
 import { generateUniqueEventSlug } from "../services/slug.js";
+import { formatEventDate, parseEventDate } from "../utils/eventDate.js";
 import { escapeRegex } from "../utils/regex.js";
 
 export function serializeEvent(event: IEvent): EventDto {
@@ -30,6 +31,7 @@ export function serializeEvent(event: IEvent): EventDto {
     description: event.description,
     category: event.category,
     date: event.date ? new Date(event.date).toISOString() : null,
+    dateFormatted: event.date ? event.dateFormatted ?? formatEventDate(event.date) : null,
     startTime: event.startTime,
     endTime: event.endTime,
     mode: event.mode,
@@ -53,7 +55,7 @@ export function serializeEvent(event: IEvent): EventDto {
       : null,
     maxRegistrations: event.maxRegistrations ?? null,
     landingPage: {
-      template: event.landingPage?.template ?? "classic",
+      template: event.landingPage?.template ?? "modern",
       theme: {
         primaryColor: event.landingPage?.theme?.primaryColor ?? "#4f46e5",
         fontFamily: event.landingPage?.theme?.fontFamily ?? "Inter",
@@ -250,7 +252,8 @@ export async function createEvent(
       slug,
       description: input.description,
       category: input.category,
-      date: new Date(input.date),
+      date: parseEventDate(input.date),
+      dateFormatted: formatEventDate(input.date),
       startTime: input.startTime,
       endTime: input.endTime,
       mode: input.mode,
@@ -308,7 +311,10 @@ export async function updateEvent(
     if (updates.name !== undefined) event.name = updates.name;
     if (updates.description !== undefined) event.description = updates.description;
     if (updates.category !== undefined) event.category = updates.category;
-    if (updates.date !== undefined) event.date = new Date(updates.date);
+    if (updates.date !== undefined) {
+      event.date = parseEventDate(updates.date);
+      event.dateFormatted = formatEventDate(updates.date);
+    }
     if (updates.startTime !== undefined) event.startTime = updates.startTime;
     if (updates.endTime !== undefined) event.endTime = updates.endTime;
     if (updates.mode !== undefined) event.mode = updates.mode;

@@ -9,6 +9,7 @@ import { useAuthStore } from "@/stores/authStore";
 import chatbotLogo from "./chatbotlogo.png";
 
 type ChatMessage = { id: string; role: "user" | "assistant"; text: string; error?: boolean };
+type ChatLanguage = "english" | "hinglish" | "hindi";
 const welcome: ChatMessage = { id: "welcome", role: "assistant", text: "Hey there\nHow can I help you today?" };
 type ChatbotLearningDraft = { question: string; answer: string; pagePath: string };
 
@@ -55,7 +56,7 @@ const wizardQuestions: Record<EventWizardField, { title: string; hint: string; p
   description: { title: "How would you describe the event?", hint: "Step 2 · About your event", placeholder: "Add a short description (at least 10 characters)" },
   category: { title: "Which category fits the event?", hint: "Step 3 · Event category", placeholder: "e.g. Conference, Workshop, Music" },
   template: { title: "Which event page style would you like: Classic or Modern?", hint: "Step 4 · Landing page style", placeholder: "Type classic or modern" },
-  date: { title: "What date will it take place?", hint: "Step 5 · Event date", placeholder: "YYYY-MM-DD (e.g. 2027-04-18)" },
+  date: { title: "What date will it take place?", hint: "Step 5 · Event date", placeholder: "DD-MM-YYYY (e.g. 18-04-2027)" },
   startTime: { title: "What time does it start?", hint: "Step 6 · Start time", placeholder: "24-hour time, e.g. 10:00" },
   endTime: { title: "What time does it end?", hint: "Step 7 · End time", placeholder: "24-hour time, e.g. 17:00" },
   mode: { title: "Will it be online or in person?", hint: "Step 8 · Event format", placeholder: "Type online or offline" },
@@ -64,14 +65,66 @@ const wizardQuestions: Record<EventWizardField, { title: string; hint: string; p
 };
 
 function getWizardFields(draft: EventDraft): EventWizardField[] {
-  return ["name", "description", "category", "template", "date", "startTime", "endTime", "mode", draft.mode === "online" ? "onlineLink" : "venue"];
+  return ["name", "description", "category", "date", "startTime", "endTime", "mode", draft.mode === "online" ? "onlineLink" : "venue"];
+}
+
+function parseDisplayDateToISO(value: string): string | null {
+  const trimmedValue = value.trim();
+  const match = /^(\d{1,2})[\s./-](\d{1,2})[\s./-](\d{4})$/.exec(trimmedValue)
+    ?? /^(\d{2})(\d{2})(\d{4})$/.exec(trimmedValue);
+  if (!match) return null;
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  const year = Number(match[3]);
+  const parsedDate = new Date(Date.UTC(year, month - 1, day));
+  if (parsedDate.getUTCFullYear() !== year || parsedDate.getUTCMonth() !== month - 1 || parsedDate.getUTCDate() !== day) return null;
+  return `${match[3]}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function formatDateForChat(value: string): string {
+  const isoDate = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  return isoDate ? `${isoDate[3]}-${isoDate[2]}-${isoDate[1]}` : value;
+}
+
+function parseSpokenInteger(text: string): number {
+  const digits = Number(text.trim());
+  if (Number.isInteger(digits)) return digits;
+  const numberWords: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, ek: 1, do: 2, teen: 3, char: 4, paanch: 5, panch: 5, chhe: 6, che: 6, saat: 7, aath: 8, nau: 9, das: 10 };
+  return numberWords[text.trim().toLowerCase()] ?? Number.NaN;
 }
 
 function isDirectPublishRequest(text: string): boolean {
   const cleanedText = text.trim();
-  if (/\b(don't|do not|can't|cannot|how|why|should i|can i|not yet|still draft|failed)\b/i.test(cleanedText)) return false;
-  return /^(?:(?:yes|okay|ok|please)\s+)*(?:publish(?:\s+(?:it|this|the event|my event))?|go live|make (?:it|the event|my event) live|put (?:it|the event) live)(?:\s+(?:now|please))?[.!]*$/i.test(cleanedText)
-    || /^i (?:want|would like) to publish (?:it|this|the event|my event)(?:\s+please)?[.!]*$/i.test(cleanedText);
+  if (/\b(?:don't|do not|can't|cannot|how|why|when|where|should i|can i|not yet|still draft|failed|publish(ed)?\s+(?:kaise|kyun))\b|\b(?:nahi|nahin|nhi|mat)\b.{0,32}\b(?:publish|launch|live)\b|\b(?:publish|launch|live)\b.{0,32}\b(?:nahi|nahin|nhi|mat)\b|मत.{0,32}(?:पब्लिश|लाइव)|(?:पब्लिश|लाइव).{0,32}नहीं/iu.test(cleanedText)) return false;
+  return /\b(?:publish|go live|make .{0,24} live|put .{0,24} live|launch|live\s+(?:kar|karo|kardo|krdo)|publish\s+(?:kar|karo|kardo|krdo))\b/i.test(cleanedText);
+}
+
+function getPublishTargetPhrase(text: string): string {
+  return text.toLowerCase()
+    .replace(/\b(?:please|i|want|would|like|to|can|could|you|publish|published|launch|go|live|make|put|it|this|ye|yeh|is|isko|isse|isey|the|my|event|now|for|me|mujhe|mujh|mere|meri|apna|apne|kar|karna|karo|kardo|krdo|do|dena|dijiye|ko|kya|hai|hain)\b/gi, " ")
+    .replace(/[^a-z0-9\s-]/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isEventCreationRequest(text: string): boolean {
+  return /\b(?:create|make|add|new)\b.*\b(?:event|draft)\b|\b(?:event|draft)\b.*\b(?:create|make|add)\b|\b(?:event|draft)\s+(?:banao|bnao|banana|bana\s+do|bna\s+do)\b|\b(?:banao|bnao)\s+(?:event|draft)\b/i.test(text);
+}
+
+function isEventCreationCancellation(text: string): boolean {
+  const expressesNegation = /\b(?:don't|dont|do not|didn't|did not|not|nahi|nahin|nhi|mat|नहीं|मत)\b/i.test(text);
+  const mentionsCreation = /\b(?:add|create|make|start|banana|banane|banao|bnao|bana|bna)\b/i.test(text);
+  return expressesNegation && mentionsCreation;
+}
+
+function isTicketBookingRequest(text: string): boolean {
+  const mentionsTicket = /\b(?:ticket|tickets|seat|seats|pass|event)\b/i.test(text);
+  const requestsAction = /\b(?:book|register|reserve|buy|chahiye|lena|lelo|kharid|karna|krna|book\s+kar|register\s+kar)\b/i.test(text);
+  return mentionsTicket && requestsAction;
+}
+
+function isAddTicketCategoryRequest(text: string): boolean {
+  return /\b(?:add|create|make)\b.*\b(?:ticket|category|tier)\b|\b(?:ticket|category|tier)\b.*\b(?:add|create|make)\b|\b(?:ticket|category|tier)\s+(?:banao|bnao|add\s+kar|add\s+karo|add\s+krdo|bana\s+do|bna\s+do)\b|\b(?:banao|bnao)\s+(?:ticket|category|tier)\b|टिकट\s*(?:कैटेगरी|श्रेणी)?\s*(?:जोड़|बन)/i.test(text);
 }
 
 function getRequestedEventName(text: string): string {
@@ -85,6 +138,116 @@ function getRequestedEventName(text: string): string {
 
 function isDirectDeleteRequest(text: string): boolean {
   return /^\s*(?:(?:(?:please\s+)?(?:delete|remove|erase))\b|(?:(?:can|could)\s+you\s+|i\s+(?:want|need)\s+to\s+)(?:delete|remove|erase)\b)/i.test(text);
+}
+
+function isAffirmativeReply(text: string): boolean {
+  return /^(?:(?:yes|yeah|yep|sure|okay|ok|haan|han|ha|हां|हाँ)(?:\s+(?:please|create draft|save draft|create it|save it|go ahead))?|कर दो|ड्राफ्ट बनाओ|create draft|save draft|draft banao|draft bnao|confirm|delete it|send it)[.!\s]*$/i.test(text.trim());
+}
+
+function isNegativeReply(text: string): boolean {
+  return /^(?:no|nope|nah|nahi|nhi|नहीं|cancel|keep it|don't|do not)(?:\s+(?:please|keep it|as a draft|cancel))?[.!\s]*$/i.test(text.trim());
+}
+
+function getConfirmedPublishEventName(text: string): string | null {
+  if (!/\b(?:is|did you mean)\s+(?:the\s+)?name\b/i.test(text)) return null;
+  const quotedNames = [...text.matchAll(/["“]([^"”]+)["”]/g)];
+  return quotedNames[quotedNames.length - 1]?.[1]?.trim() || null;
+}
+
+function isDraftSaveRequest(text: string): boolean {
+  return /^(?:create draft|save draft|create it|save it|draft banao|draft bnao|ड्राफ्ट बनाओ|ड्राफ्ट सेव करो)[.!\s]*$/i.test(text.trim());
+}
+
+function detectChatLanguage(text: string): ChatLanguage {
+  if (/[\u0900-\u097f]/u.test(text)) return "hindi";
+  if (/\b(?:mujhe|mera|meri|mere|aap|tum|kaun|kon|hu|hoon|hai|hain|kya|kyun|kaise|kahan|kab|kitne|kitna|kitni|batao|btao|chahiye|nahi|nhi|haan|han|ek|banao|bnao|krdo|ka|ke|ki|ko|se|aur|mein|mai|main|abhi)\b/i.test(text)) return "hinglish";
+  return "english";
+}
+
+type SpeechChunk = { text: string; language: "en-IN" | "hi-IN" };
+
+type HindiTransliterator = { text: (text: string) => string };
+type LekhaniRunner = { Transliterator: { load: (options: { model: string; json: string; words: string; rerank: string }) => Promise<HindiTransliterator> } };
+
+let hindiTransliteratorPromise: Promise<HindiTransliterator> | null = null;
+
+function getHindiTransliterator(): Promise<HindiTransliterator> {
+  if (!hindiTransliteratorPromise) {
+    const assetBaseUrl = new URL(`${import.meta.env.BASE_URL}vendor/lekhani/`, window.location.origin);
+    const runnerUrl = new URL("translit.js", assetBaseUrl).href;
+    hindiTransliteratorPromise = import(/* @vite-ignore */ runnerUrl).then((module: LekhaniRunner) => module.Transliterator.load({
+      model: new URL("model.q4.gz", assetBaseUrl).href,
+      json: new URL("model.json.gz", assetBaseUrl).href,
+      words: new URL("words.bin.gz", assetBaseUrl).href,
+      rerank: new URL("rerank.json", assetBaseUrl).href,
+    })).catch((error: unknown) => {
+      hindiTransliteratorPromise = null;
+      throw error;
+    });
+  }
+  return hindiTransliteratorPromise;
+}
+
+async function getSpeechChunks(text: string): Promise<SpeechChunk[]> {
+  const cleanedText = text.replace(/\/(?:dashboard|event)\S*/g, "").trim();
+  const chatLanguage = detectChatLanguage(cleanedText);
+  if (chatLanguage !== "hinglish") {
+    return [{ text: cleanedText, language: /[\u0900-\u097f]/u.test(cleanedText) ? "hi-IN" : "en-IN" }];
+  }
+
+  const protectedValues: string[] = [];
+  const textWithProtectedValues = cleanedText.replace(/(?:https?:\/\/|www\.)[^\s]+|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/gi, (value) => {
+    const placeholder = `¤${protectedValues.length}¤`;
+    protectedValues.push(value);
+    return placeholder;
+  });
+  try {
+    const transliterator = await getHindiTransliterator();
+    const transliteratedText = transliterator.text(textWithProtectedValues);
+    const restoredText = transliteratedText.replace(/¤(\d+)¤/g, (_placeholder, index: string) => protectedValues[Number(index)] ?? _placeholder);
+    return [{ text: restoredText, language: "hi-IN" }];
+  } catch {
+    // Keep speech available if the local model cannot be loaded; no text is sent elsewhere.
+    return [{ text: cleanedText, language: "hi-IN" }];
+  }
+}
+
+function getLocalizedEventFieldPrompt(field: EventWizardField, language: ChatLanguage): string {
+  if (language === "english") {
+    if (field === "date") return "What date will it take place? Use day-month-year, for example 18-04-2027.";
+    if (field === "startTime") return "What time does it start? Say 24-hour time, for example 10:00.";
+    if (field === "endTime") return "What time does it end? Say 24-hour time, for example 17:00.";
+    return wizardQuestions[field].title;
+  }
+  const hinglishPrompts: Record<EventWizardField, string> = {
+    name: "Aapke event ka naam kya hai?",
+    description: "Event ka short description boliye.",
+    category: "Event kis category ka hai? Jaise workshop, music, ya conference.",
+    template: "",
+    date: "Event ki date DD-MM-YYYY format mein boliye, jaise 18-04-2027.",
+    startTime: "Event kis time start hoga? 24-hour format mein boliye, jaise 10:00.",
+    endTime: "Event kis time end hoga? 24-hour format mein boliye, jaise 17:00.",
+    mode: "Event online hoga ya offline?",
+    venue: "Event ka venue ya address boliye.",
+    onlineLink: "Online event ka link boliye.",
+  };
+  const hindiPrompts: Record<EventWizardField, string> = {
+    name: "आपके इवेंट का नाम क्या है?",
+    description: "इवेंट का छोटा विवरण बताइए।",
+    category: "इवेंट किस श्रेणी का है? जैसे वर्कशॉप, संगीत या कॉन्फ़्रेंस।",
+    template: "",
+    date: "इवेंट की तारीख DD-MM-YYYY फ़ॉर्मैट में बताइए, जैसे 18-04-2027।",
+    startTime: "इवेंट किस समय शुरू होगा? 24-घंटे के प्रारूप में बताइए, जैसे 10:00।",
+    endTime: "इवेंट किस समय समाप्त होगा? 24-घंटे के प्रारूप में बताइए, जैसे 17:00।",
+    mode: "इवेंट ऑनलाइन होगा या ऑफलाइन?",
+    venue: "इवेंट का स्थान या पता बताइए।",
+    onlineLink: "ऑनलाइन इवेंट का लिंक बताइए।",
+  };
+  return language === "hindi" ? hindiPrompts[field] : hinglishPrompts[field];
+}
+
+function getLocalizedVoiceText(language: ChatLanguage | null, english: string, hinglish: string, hindi: string): string {
+  return language === "hindi" ? hindi : language === "hinglish" ? hinglish : english;
 }
 
 function getDirectEventUpdate(text: string): { field: EventUpdateField; value: string } | null {
@@ -116,8 +279,8 @@ function isCampaignSendRequest(text: string): boolean {
 }
 
 function isTicketInventoryRequest(text: string): boolean {
-  return /\b(?:vip|general|ticket|tickets|seat|seats|capacity|available\s+seats|claimed\s+seats)\b/i.test(text)
-    && /\b(?:how many|total|count|number|seats?|tickets?|capacity|available|claimed|left|kitne|kitni|kitna|bache|bachi|remaining)\b/i.test(text);
+  return /\b(?:vip|general|ticket|tickets|seat|seats|capacity|available\s+seats|claimed\s+seats)\b|वीआईपी|सामान्य|टिकट|सीट|क्षमता/iu.test(text)
+    && /\b(?:how many|total|count|number|seats?|tickets?|capacity|available|claimed|left|kitne|kitni|kitna|bache|bachi|remaining)\b|(?:कितने|कितनी|कितना|कुल|उपलब्ध|बाकी|बचे|बची|गिनती)/iu.test(text);
 }
 
 function getLocalizedInventoryText(text: string, english: string, hinglish: string, hindi: string): string {
@@ -128,9 +291,11 @@ function getLocalizedInventoryText(text: string, english: string, hinglish: stri
 
 function getAutomaticPageContext(pathname: string, organizationId: string): string {
   const pageRoot = document.querySelector("main") ?? document.body;
-  const pageLabels = Array.from(pageRoot.querySelectorAll("h1, h2, h3, label, button, [role='tab'], summary"))
+  // Keep structural UI guidance; don't scrape buttons/card headings that can contain attendee names or CRM data.
+  const pageLabels = Array.from(pageRoot.querySelectorAll("h1, h2, label, [role='tab'], summary"))
     .map((element) => element.getAttribute("aria-label") || element.textContent || "")
     .map((label) => label.replace(/\s+/g, " ").trim())
+    .map((label) => label.replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, "[email]").replace(/\+?\d(?:[\s().-]*\d){9,14}/g, "[phone]"))
     .filter((label) => label.length > 1 && label.length < 140)
     .filter((label) => !/^(open|close) chatbot$/i.test(label));
   const formFields = Array.from(pageRoot.querySelectorAll("input:not([type='hidden']), textarea, select"))
@@ -217,6 +382,7 @@ export function ChatbotWidget() {
   const [messages, setMessages] = useState<ChatMessage[]>([welcome]);
   const [message, setMessage] = useState("");
   const [isRecording, setIsRecording] = useState(false);
+  const [isVoiceConversationActive, setIsVoiceConversationActive] = useState(false);
   const [speechNotice, setSpeechNotice] = useState("");
   const [voiceSendCountdown, setVoiceSendCountdown] = useState(0);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
@@ -249,6 +415,10 @@ export function ChatbotWidget() {
   const voiceCountdownIntervalRef = useRef<number | null>(null);
   const voiceAutoSpeakNextRef = useRef(false);
   const autoVoiceSubmitRef = useRef(false);
+  const voiceConversationActiveRef = useRef(false);
+  const lastVoicePromptRef = useRef("");
+  const voiceSpeechSequenceRef = useRef(0);
+  const voiceLanguageRef = useRef<ChatLanguage | null>(null);
   const canSend = useMemo(() => Boolean(message.trim()) && !loading, [message, loading]);
   const currentWizardFields = eventDraft ? getWizardFields(eventDraft) : [];
   const currentWizardField = eventDraft && !wizardReview ? currentWizardFields[wizardStep] : undefined;
@@ -267,6 +437,44 @@ export function ChatbotWidget() {
           : booking.stage === "otp" ? 2 + (bookingHasQuantity ? 1 : 0) + bookingFields.length
             : bookingStepTotal - 1;
   const bookingProgress = booking ? Math.min(100, Math.round((bookingCompleted / bookingStepTotal) * 100)) : 0;
+  const currentVoiceTaskPrompt = eventDraft
+    ? wizardReview
+      ? voiceLanguageRef.current === "hindi" ? `इवेंट ड्राफ्ट देखें: ${eventDraft.name}, ${eventDraft.category}, ${formatDateForChat(eventDraft.date)}, ${eventDraft.startTime} से ${eventDraft.endTime} तक। सेव करने के लिए “ड्राफ्ट बनाओ” कहें या बदलने के लिए “विवरण बदलो” कहें।`
+        : voiceLanguageRef.current === "hinglish" ? `Event draft review karein: ${eventDraft.name}, ${eventDraft.category}, ${formatDateForChat(eventDraft.date)}, ${eventDraft.startTime} se ${eventDraft.endTime} tak. Save karne ke liye “create draft” ya “draft banao” boliye, details badalne ke liye “edit details” boliye.`
+          : `Review your event draft: ${eventDraft.name}, ${eventDraft.category}, on ${formatDateForChat(eventDraft.date)} from ${eventDraft.startTime} to ${eventDraft.endTime}. Say “create draft” to save it, or “edit details” to change the answers.`
+      : currentWizardField ? getLocalizedEventFieldPrompt(currentWizardField, voiceLanguageRef.current ?? "english") : ""
+    : ticketTierWizard
+      ? ticketTierWizard.step === 0
+        ? getLocalizedVoiceText(voiceLanguageRef.current, `What should the ticket category be called for ${ticketTierWizard.event.name}?`, `${ticketTierWizard.event.name} ke ticket ka naam kya rakhein?`, `${ticketTierWizard.event.name} के टिकट का नाम क्या रखें?`)
+        : ticketTierWizard.step === 1
+          ? getLocalizedVoiceText(voiceLanguageRef.current, `How many ${ticketTierWizard.name} tickets should be available?`, `${ticketTierWizard.name} ke kitne tickets available rakhein?`, `${ticketTierWizard.name} के कितने टिकट उपलब्ध रखें?`)
+          : getLocalizedVoiceText(voiceLanguageRef.current, `What is the price in rupees for ${ticketTierWizard.name}? Say zero for a free ticket.`, `${ticketTierWizard.name} ticket ka price kitna hoga? Free ke liye zero boliye.`, `${ticketTierWizard.name} टिकट की कीमत कितनी होगी? मुफ़्त के लिए शून्य बताइए।`)
+      : booking
+        ? booking.stage === "event" ? getLocalizedVoiceText(voiceLanguageRef.current, "Which published event would you like to book? Say the event name or category.", "Kaunsa published event book karna hai? Event ka naam ya category boliye.", "कौन-सा प्रकाशित इवेंट बुक करना है? उसका नाम या श्रेणी बताइए।")
+          : booking.stage === "eventChoice" ? booking.results.length ? getLocalizedVoiceText(voiceLanguageRef.current, `Which event do you mean? ${booking.results.map((result) => result.name).join(", ")}. Say the event name.`, `Kaunsa event? ${booking.results.map((result) => result.name).join(", ")}. Event ka naam boliye.`, `कौन-सा इवेंट? ${booking.results.map((result) => result.name).join(", ")}। इवेंट का नाम बताइए।`) : getLocalizedVoiceText(voiceLanguageRef.current, "I couldn’t find that event. Say a different event name or category.", "Ye event nahi mila. Koi doosra event name ya category boliye.", "यह इवेंट नहीं मिला। कोई दूसरा नाम या श्रेणी बताइए।")
+            : booking.stage === "ticket" ? getLocalizedVoiceText(voiceLanguageRef.current, `Which ticket would you like for ${booking.selectedEvent?.event.name}? ${booking.selectedEvent?.tickets.map((ticket) => `${ticket.name}, ${ticket.price > 0 ? `${ticket.price} rupees` : "free"}`).join("; ")}.`, `${booking.selectedEvent?.event.name} ke liye kaunsa ticket chahiye? ${booking.selectedEvent?.tickets.map((ticket) => `${ticket.name}, ${ticket.price > 0 ? `${ticket.price} rupaye` : "free"}`).join("; ")}.`, `${booking.selectedEvent?.event.name} के लिए कौन-सा टिकट चाहिए? ${booking.selectedEvent?.tickets.map((ticket) => `${ticket.name}, ${ticket.price > 0 ? `${ticket.price} रुपये` : "मुफ़्त"}`).join("; ")}।`)
+              : booking.stage === "quantity" ? getLocalizedVoiceText(voiceLanguageRef.current, `How many ${booking.selectedTicket?.name} tickets would you like? Up to ten are allowed.`, `${booking.selectedTicket?.name} ke kitne tickets chahiye? Zyada se zyada das le sakte hain.`, `${booking.selectedTicket?.name} के कितने टिकट चाहिए? अधिकतम दस ले सकते हैं।`)
+                : booking.stage === "attendee" && currentBookingField ? getLocalizedVoiceText(voiceLanguageRef.current, `${currentBookingField.label}${currentBookingField.required ? " is required" : ", or say skip"}.`, `${currentBookingField.label} boliye${currentBookingField.required ? ", ye zaroori hai" : ", ya skip boliye"}.`, `${currentBookingField.label} बताइए${currentBookingField.required ? ", यह ज़रूरी है" : ", या स्किप कहें"}।`) : booking.stage === "otp" ? getLocalizedVoiceText(voiceLanguageRef.current, `Say the six digit verification code sent to ${booking.email}.`, `${booking.email} par bheja gaya six digit code boliye.`, `${booking.email} पर भेजा गया छह अंकों का कोड बताइए।`) : ""
+        : pendingDeletion ? `Are you sure you want to delete ${pendingDeletion.name}? Say yes to delete, or no to keep it.`
+          : pendingCampaignSend ? `Ready to send the campaign ${pendingCampaignSend.subject}. Say yes to send, or no to keep it as a draft.`
+            : campaignOptions?.length ? `Which campaign should I prepare? ${campaignOptions.map((campaign) => campaign.subject).join(", ")}. Say its subject.`
+              : pendingEventUpdate ? `Which event should I update? ${pendingEventUpdate.events.map((eventItem) => eventItem.name).join(", ")}. Say the event name.`
+                  : publishOptions?.length ? publishError?.toLowerCase().includes("at least one ticket category") ? `“${publishOptions[0]!.name}” needs a ticket category before it can be published. Say “add ticket category” to continue.` : `Which event should I publish? ${publishOptions.map((eventItem) => eventItem.name).join(", ")}. Say the event name.`
+                  : deleteOptions?.length ? `Which event should I delete? ${deleteOptions.map((eventItem) => eventItem.name).join(", ")}. Say the event name.`
+                    : "";
+  const canShowComposer = (!wizardReview && !publishOptions && !deleteOptions && !pendingDeletion && !pendingEventUpdate && !campaignOptions && !pendingCampaignSend && (!booking || ["event", "quantity", "attendee", "otp"].includes(booking.stage)))
+    || (isVoiceConversationActive && Boolean(currentVoiceTaskPrompt));
+  const refreshOrganizationViews = () => Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["events"] }),
+    queryClient.invalidateQueries({ queryKey: ["event"] }),
+    queryClient.invalidateQueries({ queryKey: ["eventPreview"] }),
+    queryClient.invalidateQueries({ queryKey: ["publicEvent"] }),
+    queryClient.invalidateQueries({ queryKey: ["tickets"] }),
+    queryClient.invalidateQueries({ queryKey: ["dashboard", "stats"] }),
+    queryClient.invalidateQueries({ queryKey: ["contacts"] }),
+    queryClient.invalidateQueries({ queryKey: ["contact"] }),
+    queryClient.invalidateQueries({ queryKey: ["campaigns"] }),
+  ]);
 
   useEffect(() => {
     const capturePage = () => setPageContext(getAutomaticPageContext(location.pathname, user?.id ?? "guest"));
@@ -279,21 +487,14 @@ export function ChatbotWidget() {
   }, [messages, loading, open, booking, bookingError]);
 
   useEffect(() => {
-    const lastMessage = messages[messages.length - 1];
-    if (!lastMessage || lastMessage.role !== "assistant" || !voiceAutoSpeakNextRef.current) return;
-    voiceAutoSpeakNextRef.current = false;
-    speakAnswer(lastMessage.text, lastMessage.id);
-  }, [messages]);
-
-  useEffect(() => {
     if (bookingCooldown <= 0) return;
     const timer = window.setTimeout(() => setBookingCooldown((seconds) => Math.max(0, seconds - 1)), 1000);
     return () => window.clearTimeout(timer);
   }, [bookingCooldown]);
 
   useEffect(() => {
-    if (open || !speechRecognitionRef.current) return;
-    speechRecognitionRef.current.stop();
+    if (!open && voiceConversationActiveRef.current) stopVoiceConversation();
+    else if (!open) speechRecognitionRef.current?.stop();
   }, [open]);
 
   useEffect(() => () => {
@@ -304,6 +505,7 @@ export function ChatbotWidget() {
   }, []);
 
   const finishBooking = (confirmation: RegistrationConfirmationDto, slug: string) => {
+    void refreshOrganizationViews();
     setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: `You're registered for ${confirmation.event.name} (${confirmation.ticketCategoryName}${confirmation.quantity > 1 ? ` × ${confirmation.quantity}` : ""}). Confirmation: /event/${slug}/confirmation/${confirmation.registrationId}` }]);
     setBooking(null);
     setBookingError(null);
@@ -422,9 +624,26 @@ export function ChatbotWidget() {
       await searchBookingEvents(enteredText);
       return;
     }
+    if (booking.stage === "eventChoice") {
+      if (!booking.results.length) {
+        await searchBookingEvents(enteredText);
+        return;
+      }
+      const matchedEvents = booking.results.filter((result) => enteredText.toLowerCase().includes(result.name.toLowerCase()));
+      if (matchedEvents.length === 1) await selectBookingEvent(matchedEvents[0]!);
+      else setBookingError("I couldn’t match that to one event. Say its full name from the choices.");
+      return;
+    }
+    if (booking.stage === "ticket") {
+      const availableTickets = booking.selectedEvent?.tickets ?? [];
+      const matchedTickets = availableTickets.filter((ticket) => enteredText.toLowerCase().includes(ticket.name.toLowerCase()));
+      if (matchedTickets.length === 1) chooseBookingTicket(matchedTickets[0]!);
+      else setBookingError("I couldn’t match that to one ticket category. Say its full name from the choices.");
+      return;
+    }
     if (booking.stage === "quantity") {
       const maxAllowedQuantity = Math.min(10, booking.selectedTicket?.remainingSeats ?? 0);
-      const requestedQuantity = Number(enteredText);
+      const requestedQuantity = parseSpokenInteger(enteredText);
       if (!Number.isInteger(requestedQuantity) || requestedQuantity < 1 || requestedQuantity > maxAllowedQuantity) {
         setBookingError(`Enter a whole number from 1 to ${maxAllowedQuantity}.`);
         return;
@@ -554,7 +773,7 @@ export function ChatbotWidget() {
     }
   };
 
-  const findDraftsToPublish = async () => {
+  const findDraftsToPublish = async (requestText: string) => {
     if (!user) {
       setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Sign in to your organization account to publish an event. You can still search and book public tickets as a guest: /login" }]);
       return;
@@ -565,6 +784,27 @@ export function ChatbotWidget() {
       const { data } = await api.get<ApiResponse<EventsListResponse>>("/events", { params: { page: 1, limit: 50, status: "all" } });
       if (!data.success || !data.data) throw new Error(data.error || "Could not load your events.");
       const organizationEvents = data.data.events;
+      const normalizedRequest = requestText.toLocaleLowerCase("en-IN");
+      const namedEventMatches = organizationEvents.filter((eventItem) => normalizedRequest.includes(eventItem.name.toLocaleLowerCase("en-IN")));
+      if (namedEventMatches.length) {
+        const selectedEvent = namedEventMatches.sort((first, second) => second.name.length - first.name.length)[0]!;
+        if (selectedEvent.status === "published") {
+          setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: `“${selectedEvent.name}” is already published: /event/${selectedEvent.slug}` }]);
+          return;
+        }
+        if (selectedEvent.status === "cancelled") {
+          setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: `“${selectedEvent.name}” is cancelled, so it can’t be published. Change its status first, then ask me again.` }]);
+          return;
+        }
+        await publishEventByName(selectedEvent);
+        return;
+      }
+
+      const requestedTarget = getPublishTargetPhrase(requestText);
+      if (requestedTarget) {
+        setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: `I couldn’t find an event named “${requestedTarget}” in your organization. Please say the event’s exact name.` }]);
+        return;
+      }
       const recentDraftId = [...messages].reverse().find((chatMessage) => chatMessage.role === "assistant" && /\/dashboard\/events\/[a-f0-9]{24}\/wizard/i.test(chatMessage.text))?.text.match(/\/dashboard\/events\/([a-f0-9]{24})\/wizard/i)?.[1];
       const eventFromRecentReply = recentDraftId ? organizationEvents.find((event) => event.id === recentDraftId) : undefined;
       if (eventFromRecentReply) {
@@ -575,7 +815,7 @@ export function ChatbotWidget() {
         await publishEventByName(eventFromRecentReply);
         return;
       }
-      const draftEvents = organizationEvents.filter((organizationEvent) => organizationEvent.status === "draft");
+      const draftEvents = organizationEvents.filter((organizationEvent) => organizationEvent.status === "draft" || organizationEvent.status === "unpublished");
       if (draftEvents.length === 0) {
         setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "I couldn’t find a draft event to publish. Create a draft or open an existing one from your dashboard." }]);
       } else if (draftEvents.length === 1) {
@@ -606,7 +846,7 @@ export function ChatbotWidget() {
     }
 
     if (ticketTierWizard.step === 1) {
-      const seatCount = Number(enteredValue);
+      const seatCount = parseSpokenInteger(enteredValue);
       if (!Number.isInteger(seatCount) || seatCount < 1 || seatCount > 100000) {
         setTicketTierError("Enter a whole seat count from 1 to 100,000.");
         return;
@@ -815,10 +1055,14 @@ export function ChatbotWidget() {
     try {
       const { data: eventResponse } = await api.get<ApiResponse<EventsListResponse>>("/events", { params: { page: 1, limit: 50, status: "all" } });
       if (!eventResponse.success || !eventResponse.data) throw new Error(eventResponse.error || "Could not load your events.");
-      const normalizedRequest = requestText.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
-      const requestWords = new Set(normalizedRequest.split(" ").filter((word) => word.length > 2 && !["how", "many", "total", "number", "seats", "seat", "tickets", "ticket", "capacity", "available", "claimed", "left", "count", "show", "tell", "please", "kitne", "kitni", "kitna", "bache", "bachi", "hai", "hain", "mein", "ke", "ki", "ka", "the", "for", "in", "of", "event", "events", "my", "mere", "meri", "mujhe"].includes(word)));
+      const normalizedRequest = requestText.toLocaleLowerCase("en-IN")
+        .replace(/वीआईपी/g, "vip").replace(/सामान्य/g, "general").replace(/टिकट/g, "ticket")
+        .replace(/सीट(?:ें|ों)?/g, "seat").replace(/(?:इवेंट|कार्यक्रम)/g, "event")
+        .replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+      const ignoredWords = new Set(["how", "many", "total", "number", "seats", "seat", "tickets", "ticket", "capacity", "available", "claimed", "left", "count", "show", "tell", "please", "kitne", "kitni", "kitna", "bache", "bachi", "hai", "hain", "mein", "me", "ke", "ki", "ka", "the", "for", "in", "of", "event", "events", "my", "mere", "meri", "mujhe", "abhi", "apne", "paas", "pass", "aaj", "today", "se", "aur", "कितने", "कितनी", "कितना", "कुल", "उपलब्ध", "बाकी", "बचे", "बची", "हैं", "है", "में", "के", "की", "का", "कितने", "कितनी", "इवेंट", "कार्यक्रम"]);
+      const requestWords = new Set((normalizedRequest.match(/[\p{L}\p{N}]{2,}/gu) ?? []).filter((word) => word.length > 2 && !ignoredWords.has(word)));
       const scoredEvents = eventResponse.data.events.map((eventItem) => {
-        const eventWords = eventItem.name.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 2);
+        const eventWords = eventItem.name.toLocaleLowerCase("en-IN").match(/[\p{L}\p{N}]{2,}/gu)?.filter((word) => word.length > 2) ?? [];
         const overlap = eventWords.filter((word) => requestWords.has(word)).length;
         return { event: eventItem, overlap };
       }).filter((item) => item.overlap > 0).sort((first, second) => second.overlap - first.overlap);
@@ -843,10 +1087,10 @@ export function ChatbotWidget() {
       const selectedEvent = matchingEvents[0]!.event;
       const { data: ticketResponse } = await api.get<ApiResponse<{ tickets: TicketCategoryDto[] }>>(`/events/${selectedEvent.id}/tickets`);
       if (!ticketResponse.success || !ticketResponse.data) throw new Error(ticketResponse.error || "Could not load ticket categories.");
-      const eventWords = selectedEvent.name.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 2);
+      const eventWords = selectedEvent.name.toLocaleLowerCase("en-IN").match(/[\p{L}\p{N}]{2,}/gu)?.filter((word) => word.length > 2) ?? [];
       const requestedTicketWords = [...requestWords].filter((word) => !eventWords.includes(word));
       const matchingTickets = ticketResponse.data.tickets.filter((ticket) => {
-        const ticketWords = ticket.name.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 2);
+        const ticketWords = ticket.name.toLocaleLowerCase("en-IN").match(/[\p{L}\p{N}]{2,}/gu)?.filter((word) => word.length > 2) ?? [];
         return ticketWords.some((word) => requestedTicketWords.includes(word));
       });
       const ticketCategories = requestedTicketWords.length ? matchingTickets : ticketResponse.data.tickets;
@@ -895,26 +1139,65 @@ export function ChatbotWidget() {
     setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Okay, the campaign was not sent." }]);
   };
 
-  const speakAnswer = (answerText: string, messageId: string) => {
+  const speakAnswer = async (answerText: string, messageId: string) => {
     if (!("speechSynthesis" in window) || !("SpeechSynthesisUtterance" in window)) {
       setSpeechNotice("Spoken answers are not supported in this browser.");
       return;
     }
+    const speechSequence = ++voiceSpeechSequenceRef.current;
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(answerText.replace(/\/(?:dashboard|event)\S*/g, ""));
-    const language = /[\u0900-\u097f]/u.test(answerText) || /\b(?:hai|hain|aap|ke|ki|mein|kya|kaise)\b/i.test(answerText) ? "hi-IN" : navigator.language || "en-IN";
-    const availableVoices = window.speechSynthesis.getVoices();
-    const languageVoices = availableVoices.filter((voice) => voice.lang.toLowerCase().startsWith(language.slice(0, 2).toLowerCase()));
-    const naturalVoice = languageVoices.find((voice) => /natural|neural|google|microsoft/i.test(voice.name)) || languageVoices[0];
-    if (naturalVoice) utterance.voice = naturalVoice;
-    utterance.lang = language;
-    utterance.rate = 0.96;
-    utterance.pitch = 1;
-    utterance.onend = () => setSpeakingMessageId(null);
-    utterance.onerror = () => setSpeakingMessageId(null);
     setSpeakingMessageId(messageId);
-    window.speechSynthesis.speak(utterance);
+    const chunks = await getSpeechChunks(answerText);
+    if (speechSequence !== voiceSpeechSequenceRef.current) return;
+    const availableVoices = window.speechSynthesis.getVoices();
+    const findVoice = (language: SpeechChunk["language"]) => {
+      const preferredLocales = language === "hi-IN" ? ["hi-in"] : ["en-in", "en-gb", "en-us"];
+      for (const locale of preferredLocales) {
+        const matchingVoices = availableVoices.filter((voice) => voice.lang.toLowerCase() === locale);
+        const naturalVoice = matchingVoices.find((voice) => /natural|neural|google|microsoft/i.test(voice.name));
+        if (naturalVoice || matchingVoices[0]) return naturalVoice || matchingVoices[0];
+      }
+      return availableVoices.find((voice) => voice.lang.toLowerCase().startsWith(language.slice(0, 2).toLowerCase()));
+    };
+    const speakChunk = (chunkIndex: number) => {
+      if (speechSequence !== voiceSpeechSequenceRef.current) return;
+      const chunk = chunks[chunkIndex];
+      if (!chunk) {
+        setSpeakingMessageId(null);
+        if (voiceConversationActiveRef.current) window.setTimeout(() => startVoiceListening(), 300);
+        return;
+      }
+      const utterance = new SpeechSynthesisUtterance(chunk.text);
+      utterance.lang = chunk.language;
+      utterance.voice = findVoice(chunk.language) ?? null;
+      utterance.rate = chunk.language === "hi-IN" ? 0.92 : 0.97;
+      utterance.pitch = 1;
+      utterance.onend = () => speakChunk(chunkIndex + 1);
+      utterance.onerror = () => speakChunk(chunkIndex + 1);
+      window.speechSynthesis.speak(utterance);
+    };
+    speakChunk(0);
   };
+
+  useEffect(() => {
+    if (!voiceConversationActiveRef.current || loading) return;
+    const lastMessage = messages[messages.length - 1];
+    if (voiceAutoSpeakNextRef.current) {
+      const taskPrompt = currentVoiceTaskPrompt || "";
+      const nextPrompt = lastMessage?.role === "assistant" && lastMessage.error
+        ? [lastMessage.text, taskPrompt].filter(Boolean).join(" ")
+        : taskPrompt || (lastMessage?.role === "assistant" ? lastMessage.text : "");
+      if (!nextPrompt) return;
+      voiceAutoSpeakNextRef.current = false;
+      if (currentVoiceTaskPrompt) lastVoicePromptRef.current = currentVoiceTaskPrompt;
+      speakAnswer(nextPrompt, lastMessage?.id ?? `voice-task-${Date.now()}`);
+      return;
+    }
+    if (lastMessage?.role === "user" && currentVoiceTaskPrompt && currentVoiceTaskPrompt !== lastVoicePromptRef.current) {
+      lastVoicePromptRef.current = currentVoiceTaskPrompt;
+      speakAnswer(currentVoiceTaskPrompt, `voice-task-${Date.now()}`);
+    }
+  }, [messages, currentVoiceTaskPrompt, loading]);
 
   const startLearningFromMessage = (messageIndex: number, answerText: string) => {
     const questionMessage = messages.slice(0, messageIndex).reverse().find((item) => item.role === "user");
@@ -964,7 +1247,78 @@ export function ChatbotWidget() {
     setMessage("");
     setSpeechNotice("");
 
-    if (isCampaignSendRequest(text)) {
+    if (pendingDeletion) {
+      if (isAffirmativeReply(text)) await deleteSelectedEvent(pendingDeletion);
+      else if (isNegativeReply(text)) cancelDeletion();
+      else setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: `Say yes to delete “${pendingDeletion.name}”, or no to keep it.` }]);
+      return;
+    }
+    if (pendingCampaignSend) {
+      if (isAffirmativeReply(text)) await sendSelectedCampaign(pendingCampaignSend);
+      else if (isNegativeReply(text)) cancelCampaignSend();
+      else setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: `Say yes to send “${pendingCampaignSend.subject}”, or no to keep it as a draft.` }]);
+      return;
+    }
+    if (campaignOptions?.length) {
+      const matchingCampaigns = campaignOptions.filter((campaign) => text.toLowerCase().includes(campaign.subject.toLowerCase()));
+      if (matchingCampaigns.length === 1) chooseCampaignToSend(matchingCampaigns[0]!);
+      else setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Please say the campaign subject you want to send." }]);
+      return;
+    }
+    if (pendingEventUpdate) {
+      const matchingEvents = pendingEventUpdate.events.filter((eventItem) => text.toLowerCase().includes(eventItem.name.toLowerCase()));
+      if (matchingEvents.length === 1) await applyEventUpdate(matchingEvents[0]!, pendingEventUpdate.field, pendingEventUpdate.value, pendingEventUpdate.requestText);
+      else setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Please say the exact event name from the choices." }]);
+      return;
+    }
+    if (publishOptions?.length) {
+      if (publishError?.toLowerCase().includes("at least one ticket category") && isAddTicketCategoryRequest(text)) {
+        const eventToUpdate = publishOptions[0]!;
+        setTicketTierWizard({ event: eventToUpdate, step: 0, name: "", quantity: "", price: "" });
+        setTicketTierError(null);
+        setPublishOptions(null);
+        setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: `Okay, let’s add a ticket category to “${eventToUpdate.name}”. I’ll ask one detail at a time.` }]);
+        return;
+      }
+      const matchingEvents = publishOptions.filter((eventItem) => text.toLowerCase().includes(eventItem.name.toLowerCase()));
+      if (matchingEvents.length === 1) await publishEventByName(matchingEvents[0]!);
+      else setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Please say the exact event name you want to publish." }]);
+      return;
+    }
+    if (deleteOptions?.length) {
+      const matchingEvents = deleteOptions.filter((eventItem) => text.toLowerCase().includes(eventItem.name.toLowerCase()));
+      if (matchingEvents.length === 1) {
+        setPendingDeletion(matchingEvents[0]!);
+        setDeleteOptions(null);
+        setDeleteError(null);
+      } else setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Please say the exact event name you want to delete." }]);
+      return;
+    }
+
+    const latestAssistantMessage = [...messages].reverse().find((chatMessage) => chatMessage.role === "assistant")?.text ?? "";
+    const confirmedPublishEventName = getConfirmedPublishEventName(latestAssistantMessage);
+    if (!eventDraft && !booking && !ticketTierWizard && confirmedPublishEventName) {
+      if (isAffirmativeReply(text)) {
+        await findDraftsToPublish(`publish "${confirmedPublishEventName}"`);
+        return;
+      }
+      if (isNegativeReply(text)) {
+        setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: `Okay, I won’t publish “${confirmedPublishEventName}”.`}]);
+        return;
+      }
+    }
+    const assistantIsWaitingForPublish = /\b(?:confirm|confirmation)\b.{0,100}\bpublish\b|\bpublish\b.{0,140}\b(?:confirm|confirmation|which event|event name|would you like|do you want)\b|\b(?:would you like|do you want)\b.{0,100}\bpublish\b/i.test(latestAssistantMessage);
+    if (!eventDraft && !booking && !ticketTierWizard && assistantIsWaitingForPublish && (isAffirmativeReply(text) || text.trim().length >= 2)) {
+      await findDraftsToPublish(`publish ${text}`);
+      return;
+    }
+
+    // Answers inside an active voice or text wizard belong to that wizard first.
+    // Without this guard, short answers such as "VIP", "publish", or an event
+    // name can be mistaken for a new global action and discard the current step.
+    const hasActiveTask = Boolean(eventDraft || booking || ticketTierWizard);
+
+    if (!hasActiveTask && isCampaignSendRequest(text)) {
       setBooking(null);
       setTicketTierWizard(null);
       setEventDraft(null);
@@ -978,7 +1332,7 @@ export function ChatbotWidget() {
       return;
     }
 
-    if (isDirectDeleteRequest(text)) {
+    if (!hasActiveTask && isDirectDeleteRequest(text)) {
       setBooking(null);
       setTicketTierWizard(null);
       setEventDraft(null);
@@ -991,7 +1345,7 @@ export function ChatbotWidget() {
     }
 
     const requestedEventUpdate = getDirectEventUpdate(text);
-    if (requestedEventUpdate) {
+    if (!hasActiveTask && requestedEventUpdate) {
       setBooking(null);
       setTicketTierWizard(null);
       setEventDraft(null);
@@ -1014,7 +1368,7 @@ export function ChatbotWidget() {
       return;
     }
 
-    if (isTicketInventoryRequest(text)) {
+    if (!hasActiveTask && isTicketInventoryRequest(text)) {
       setEventDraft(null);
       setWizardReview(false);
       setPublishOptions(null);
@@ -1026,18 +1380,18 @@ export function ChatbotWidget() {
       return;
     }
 
-    if (isDirectPublishRequest(text)) {
+    if (!hasActiveTask && isDirectPublishRequest(text)) {
       setEventDraft(null);
       setWizardReview(false);
       setWizardStep(0);
       setBooking(null);
       setTicketTierWizard(null);
       setPublishOptions(null);
-      await findDraftsToPublish();
+      await findDraftsToPublish(text);
       return;
     }
 
-    if (/\b(book|register|reserve|buy)\b.*\b(ticket|seat|pass|event)\b|\b(ticket|seat|pass)\b.*\b(book|register|reserve|buy)\b/i.test(text)) {
+    if (!hasActiveTask && isTicketBookingRequest(text)) {
       setEventDraft(null);
       setWizardReview(false);
       setWizardStep(0);
@@ -1047,12 +1401,12 @@ export function ChatbotWidget() {
       return;
     }
 
-    if (!eventDraft && /\b(create|make|add|new)\b.*\b(event|draft)\b|\b(event|draft)\b.*\b(create|make)\b/i.test(text)) {
+    if (!hasActiveTask && isEventCreationRequest(text)) {
       if (!user) {
         setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Please sign in to your organization account before creating an event draft: /login" }]);
         return;
       }
-      setEventDraft({ name: "", description: "", category: "", template: "classic", date: "", startTime: "", endTime: "", mode: "offline", venue: "", onlineLink: "", contactInfo: "" });
+      setEventDraft({ name: "", description: "", category: "", template: "modern", date: "", startTime: "", endTime: "", mode: "offline", venue: "", onlineLink: "", contactInfo: "" });
       setWizardStep(0);
       setWizardReview(false);
       setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "I’ll collect the event details one at a time. Your progress is shown below." }]);
@@ -1060,6 +1414,28 @@ export function ChatbotWidget() {
     }
 
     if (eventDraft) {
+      if (isEventCreationCancellation(text)) {
+        setEventDraft(null);
+        setWizardStep(0);
+        setWizardReview(false);
+        const language = detectChatLanguage(text);
+        const response = language === "hindi"
+          ? "ठीक है, इवेंट बनाना रोक दिया है। अब आप क्या करना चाहेंगे?"
+          : language === "hinglish"
+            ? "Theek hai, event banana cancel kar diya. Ab aap kya karna chahte hain?"
+            : "Okay, I’ve stopped creating the event. What would you like to do instead?";
+        setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: response }]);
+        return;
+      }
+      if (wizardReview) {
+        if (isAffirmativeReply(text) || isDraftSaveRequest(text)) void createEventDraft();
+        else if (/\b(?:edit|change|badal|modify)\b|विवरण बदलो/i.test(text)) {
+          setWizardReview(false);
+          setWizardStep(0);
+          setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Okay, let’s review the details again. I’ll ask them one at a time." }]);
+        } else setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Say “create draft” to save these details, or “edit details” to review them again." }]);
+        return;
+      }
       const fields = getWizardFields(eventDraft);
       const field = fields[wizardStep];
       if (!field || wizardReview) return;
@@ -1069,15 +1445,18 @@ export function ChatbotWidget() {
       if (field === "description" && value.length < 10) validationError = "Please add at least 10 characters to the description.";
       if (field === "category" && value.length < 2) validationError = "Please enter an event category.";
       if (field === "template" && !/^(classic|modern)$/i.test(value)) validationError = "Choose Classic or Modern.";
-      if (field === "date" && (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value)))) validationError = "Enter the date in YYYY-MM-DD format.";
-      if ((field === "startTime" || field === "endTime") && !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) validationError = "Enter a valid 24-hour time, such as 10:00.";
+      const parsedEventDate = field === "date" ? parseDisplayDateToISO(value) : null;
+      if (field === "date" && !parsedEventDate) validationError = "Enter a valid date in DD-MM-YYYY format, for example 18-04-2027.";
+      const timeMatch = (field === "startTime" || field === "endTime") ? /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(value) : null;
+      if ((field === "startTime" || field === "endTime") && !timeMatch) validationError = "Enter a valid 24-hour time, such as 09:00 or 17:30.";
       if (field === "mode" && !/^(online|offline|in person|in-person)$/i.test(value)) validationError = "Choose online or offline.";
       if (field === "venue" && value.length < 2) validationError = "Please enter the venue or address.";
       if (field === "onlineLink" && !/^https?:\/\/.+\..+/.test(value)) validationError = "Enter a valid link starting with https:// or http://.";
-      const normalizedValue = field === "mode" ? (/^online$/i.test(value) ? "online" : "offline") : field === "template" ? value.toLowerCase() : value;
+      const normalizedValue = field === "date" ? parsedEventDate! : timeMatch ? `${timeMatch[1]!.padStart(2, "0")}:${timeMatch[2]}` : field === "mode" ? (/^online$/i.test(value) ? "online" : "offline") : field === "template" ? value.toLowerCase() : value;
       const nextDraft = { ...eventDraft, [field]: normalizedValue } as EventDraft;
       if ((field === "endTime" || field === "startTime") && nextDraft.startTime && nextDraft.endTime && nextDraft.endTime <= nextDraft.startTime) validationError = "End time must be later than start time.";
       if (validationError) {
+        if (shouldSpeakThisReply) voiceAutoSpeakNextRef.current = true;
         setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", error: true, text: validationError }]);
         return;
       }
@@ -1092,12 +1471,14 @@ export function ChatbotWidget() {
     try {
       const currentPageContext = getAutomaticPageContext(location.pathname, user?.id ?? "guest");
       setPageContext(currentPageContext);
-      const { data } = await api.post<ApiResponse<{ response: string }>>("/chatbot/chat", {
+      const { data } = await api.post<ApiResponse<{ response: string; dataChanged?: boolean }>>("/chatbot/chat", {
         message: text,
         pageContext: currentPageContext || pageContext,
-        history: conversation.filter((item) => item.id !== "welcome").slice(-12).map(({ role, text: content }) => ({ role, text: content })),
+        // The server appends the current message itself, so history must contain only earlier turns.
+        history: messages.filter((item) => item.id !== "welcome").slice(-12).map(({ role, text: content }) => ({ role, text: content })),
       });
       if (!data.success || !data.data?.response) throw new Error(data.error || "Could not get a response");
+      if (data.data.dataChanged) void refreshOrganizationViews();
       setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: data.data!.response.replace(/\*\*(.*?)\*\*/g, "$1").trim() }]);
     } catch (error) {
       setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", error: true, text: getErrorMessage(error, "Something went wrong. Please try again.") }]);
@@ -1112,10 +1493,12 @@ export function ChatbotWidget() {
     try {
       const { data } = await api.post<ApiResponse<{ event: EventDto }>>("/events", {
         ...eventDraft,
+        date: formatDateForChat(eventDraft.date),
         organizer: { name: user.name, email: user.email, phone: user.phone },
       });
       if (!data.success || !data.data?.event) throw new Error(data.error || "Could not create the event draft.");
       const event = data.data.event;
+      await refreshOrganizationViews();
       setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: `Your event draft “${event.name}” is ready. Review and publish it from your dashboard: /dashboard/events/${event.id}/wizard` }]);
       setEventDraft(null);
       setWizardReview(false);
@@ -1134,16 +1517,13 @@ export function ChatbotWidget() {
     }
   };
 
-  const toggleVoiceInput = () => {
-    setSpeechNotice("");
-    if (speechRecognitionRef.current) {
-      speechRecognitionRef.current.stop();
-      return;
-    }
-
+  const startVoiceListening = () => {
+    if (!voiceConversationActiveRef.current || !open || speechRecognitionRef.current) return;
     const RecognitionConstructor = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!RecognitionConstructor) {
       setSpeechNotice("Voice input is unavailable in this browser. Try a current Chrome or Edge browser over HTTPS or localhost.");
+      voiceConversationActiveRef.current = false;
+      setIsVoiceConversationActive(false);
       return;
     }
 
@@ -1159,6 +1539,7 @@ export function ChatbotWidget() {
         .filter(Boolean)
         .join(" ");
       if (spokenText) {
+        if (!voiceLanguageRef.current) voiceLanguageRef.current = detectChatLanguage(spokenText);
         setMessage((currentMessage) => [currentMessage.trim(), spokenText].filter(Boolean).join(" "));
         setSpeechNotice("I’ll send this after 2 seconds of silence. Tap the microphone to stop or type to edit first.");
         if (voiceAutoSendTimeoutRef.current !== null) window.clearTimeout(voiceAutoSendTimeoutRef.current);
@@ -1180,11 +1561,13 @@ export function ChatbotWidget() {
       const notice = event.error === "not-allowed" || event.error === "service-not-allowed"
         ? "Allow microphone access in your browser to use voice input."
         : event.error === "no-speech"
-          ? "I didn’t hear anything. Tap the microphone and try again."
+          ? "I didn’t hear anything. Tap the microphone to continue."
           : "Voice input stopped. Please try again.";
       setSpeechNotice(notice);
       setIsRecording(false);
       speechRecognitionRef.current = null;
+      voiceConversationActiveRef.current = false;
+      setIsVoiceConversationActive(false);
     };
     recognition.onend = () => {
       setIsRecording(false);
@@ -1198,7 +1581,39 @@ export function ChatbotWidget() {
       speechRecognitionRef.current = null;
       setIsRecording(false);
       setSpeechNotice("Could not start voice input. Please check microphone access and try again.");
+      voiceConversationActiveRef.current = false;
+      setIsVoiceConversationActive(false);
     }
+  };
+
+  const stopVoiceConversation = () => {
+    voiceConversationActiveRef.current = false;
+    setIsVoiceConversationActive(false);
+    setIsRecording(false);
+    voiceAutoSpeakNextRef.current = false;
+    autoVoiceSubmitRef.current = false;
+    voiceSpeechSequenceRef.current += 1;
+    window.speechSynthesis?.cancel();
+    speechRecognitionRef.current?.stop();
+    speechRecognitionRef.current = null;
+    if (voiceAutoSendTimeoutRef.current !== null) window.clearTimeout(voiceAutoSendTimeoutRef.current);
+    if (voiceCountdownIntervalRef.current !== null) window.clearInterval(voiceCountdownIntervalRef.current);
+    voiceAutoSendTimeoutRef.current = null;
+    voiceCountdownIntervalRef.current = null;
+    setVoiceSendCountdown(0);
+  };
+
+  const toggleVoiceInput = () => {
+    setSpeechNotice("");
+    if (voiceConversationActiveRef.current) {
+      stopVoiceConversation();
+      return;
+    }
+    voiceConversationActiveRef.current = true;
+    setIsVoiceConversationActive(true);
+    lastVoicePromptRef.current = "";
+    voiceLanguageRef.current = null;
+    startVoiceListening();
   };
 
   return (
@@ -1253,7 +1668,7 @@ export function ChatbotWidget() {
                 <div><dt className="font-medium text-slate-500">Description</dt><dd>{eventDraft.description}</dd></div>
                 <div><dt className="font-medium text-slate-500">Category</dt><dd>{eventDraft.category}</dd></div>
                 <div><dt className="font-medium text-slate-500">Page style</dt><dd className="capitalize">{eventDraft.template}</dd></div>
-                <div><dt className="font-medium text-slate-500">Date and time</dt><dd>{eventDraft.date} · {eventDraft.startTime}–{eventDraft.endTime}</dd></div>
+                <div><dt className="font-medium text-slate-500">Date and time</dt><dd>{formatDateForChat(eventDraft.date)} · {eventDraft.startTime}–{eventDraft.endTime}</dd></div>
                 <div><dt className="font-medium text-slate-500">Format</dt><dd>{eventDraft.mode === "online" ? `Online · ${eventDraft.onlineLink}` : `In person · ${eventDraft.venue}`}</dd></div>
               </dl>
               <div className="mt-4 flex flex-wrap gap-2">
@@ -1307,11 +1722,12 @@ export function ChatbotWidget() {
           )}
           {booking && <div className="mb-3 px-1" aria-label={`Booking progress: ${bookingProgress}%`}><div className="mb-1.5 flex items-center justify-between text-xs font-medium text-slate-500"><span>Booking progress</span><span>{bookingCompleted} of {bookingStepTotal} · {bookingProgress}%</span></div><div className="h-1.5 overflow-hidden rounded-full bg-indigo-100"><div className="h-full rounded-full bg-indigo-600 transition-all duration-300" style={{ width: `${bookingProgress}%` }} /></div></div>}
           {ticketTierWizard && <div className="mb-3 px-1" aria-label={`Ticket form progress: ${Math.round((ticketTierWizard.step / 3) * 100)}%`}><div className="mb-1.5 flex items-center justify-between text-xs font-medium text-slate-500"><span>Ticket category progress</span><span>{ticketTierWizard.step} of 3 · {Math.round((ticketTierWizard.step / 3) * 100)}%</span></div><div className="h-1.5 overflow-hidden rounded-full bg-indigo-100"><div className="h-full rounded-full bg-indigo-600 transition-all duration-300" style={{ width: `${Math.round((ticketTierWizard.step / 3) * 100)}%` }} /></div></div>}
-          {!wizardReview && !publishOptions && !deleteOptions && !pendingDeletion && !pendingEventUpdate && !campaignOptions && !pendingCampaignSend && (!booking || ["event", "quantity", "attendee", "otp"].includes(booking.stage)) && <form onSubmit={sendMessage} className="relative flex min-w-0 items-end rounded-[24px] border border-indigo-200 bg-white shadow-sm transition focus-within:border-indigo-600 focus-within:ring-2 focus-within:ring-indigo-100">
-              <textarea ref={inputRef} value={message} onChange={(event) => { setMessage((booking?.stage === "otp" ? event.target.value.replace(/\D/g, "").slice(0, 6) : event.target.value)); if (voiceAutoSendTimeoutRef.current !== null) { window.clearTimeout(voiceAutoSendTimeoutRef.current); voiceAutoSendTimeoutRef.current = null; if (voiceCountdownIntervalRef.current !== null) window.clearInterval(voiceCountdownIntervalRef.current); voiceCountdownIntervalRef.current = null; setVoiceSendCountdown(0); voiceAutoSpeakNextRef.current = false; autoVoiceSubmitRef.current = false; setSpeechNotice("Message edited. Press send when you’re ready."); } }} onKeyDown={onInputKeyDown} required rows={1} maxLength={booking?.stage === "otp" ? 6 : 2000} placeholder={ticketTierWizard ? ["Ticket category name", "Number of seats", "Price in INR"][ticketTierWizard.step] : booking?.stage === "otp" ? "6-digit code" : booking?.stage === "quantity" ? "Number of tickets" : currentBookingField ? currentBookingField.placeholder || `Enter ${currentBookingField.label}` : currentWizardField ? wizardQuestions[currentWizardField].placeholder : "Ask EventCraft…"} className="max-h-[180px] min-h-[48px] min-w-0 flex-1 resize-none rounded-[inherit] border-0 bg-transparent px-4 py-3 text-[0.95rem] leading-6 outline-none placeholder:text-slate-400" aria-label={ticketTierWizard ? "Ticket category detail" : currentBookingField?.label || (currentWizardField ? wizardQuestions[currentWizardField].title : "Message to EventCraft assistant")} />
+          {isVoiceConversationActive && <p className="mb-2 px-2 text-xs font-medium text-indigo-600" role="status">{isRecording ? "Listening… speak your answer." : speakingMessageId ? "Speaking the next step…" : loading ? "Working on it…" : "Voice conversation is on. I’ll listen after each question."}</p>}
+          {canShowComposer && <form onSubmit={sendMessage} className="relative flex min-w-0 items-end rounded-[24px] border border-indigo-200 bg-white shadow-sm transition focus-within:border-indigo-600 focus-within:ring-2 focus-within:ring-indigo-100">
+              <textarea ref={inputRef} value={message} onChange={(event) => { setMessage((booking?.stage === "otp" ? event.target.value.replace(/\D/g, "").slice(0, 6) : event.target.value)); if (voiceAutoSendTimeoutRef.current !== null) { window.clearTimeout(voiceAutoSendTimeoutRef.current); voiceAutoSendTimeoutRef.current = null; if (voiceCountdownIntervalRef.current !== null) window.clearInterval(voiceCountdownIntervalRef.current); voiceCountdownIntervalRef.current = null; setVoiceSendCountdown(0); voiceAutoSpeakNextRef.current = false; autoVoiceSubmitRef.current = false; setSpeechNotice("Message edited. Press send when you’re ready."); } }} onKeyDown={onInputKeyDown} required rows={1} maxLength={booking?.stage === "otp" ? 6 : 2000} placeholder={wizardReview ? "Say “create draft” or “edit details”" : booking?.stage === "eventChoice" ? "Say the event name" : booking?.stage === "ticket" ? "Say the ticket name" : ticketTierWizard ? ["Ticket category name", "Number of seats", "Price in INR"][ticketTierWizard.step] : booking?.stage === "otp" ? "6-digit code" : booking?.stage === "quantity" ? "Number of tickets" : currentBookingField ? currentBookingField.placeholder || `Enter ${currentBookingField.label}` : currentWizardField ? wizardQuestions[currentWizardField].placeholder : "Ask EventCraft…"} className="max-h-[180px] min-h-[48px] min-w-0 flex-1 resize-none rounded-[inherit] border-0 bg-transparent px-4 py-3 text-[0.95rem] leading-6 outline-none placeholder:text-slate-400" aria-label={ticketTierWizard ? "Ticket category detail" : currentBookingField?.label || (currentWizardField ? wizardQuestions[currentWizardField].title : "Message to EventCraft assistant")} />
               <div className="flex h-[47px] items-center gap-1 pr-2">
-                <HoverTooltip text={isRecording ? "Stop listening" : "Speak your message"}>
-                  <button type="button" onClick={toggleVoiceInput} disabled={loading} className={`grid h-9 w-9 place-items-center rounded-full transition ${isRecording ? "animate-pulse bg-rose-50 text-rose-600" : "text-indigo-500 hover:bg-indigo-50"} disabled:opacity-50`} aria-label={isRecording ? "Stop voice input" : "Start voice input"}>{isRecording ? <MicOff size={19} /> : <Mic size={19} />}</button>
+                <HoverTooltip text={isVoiceConversationActive ? "Stop voice conversation" : "Speak your message"}>
+                  <button type="button" onClick={toggleVoiceInput} disabled={loading} className={`grid h-9 w-9 place-items-center rounded-full transition ${isVoiceConversationActive ? "animate-pulse bg-rose-50 text-rose-600" : "text-indigo-500 hover:bg-indigo-50"} disabled:opacity-50`} aria-label={isVoiceConversationActive ? "Stop voice conversation" : "Start voice conversation"}>{isVoiceConversationActive ? <MicOff size={19} /> : <Mic size={19} />}</button>
                 </HoverTooltip>
                 {canSend && <button type="submit" className="grid h-9 w-9 place-items-center rounded-full bg-indigo-700 text-white hover:bg-indigo-800" aria-label={eventDraft ? "Save and continue" : "Send message"}><ArrowUp size={19} /></button>}
               </div>

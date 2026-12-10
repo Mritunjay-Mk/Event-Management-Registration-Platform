@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, Bot, ChevronDown, Paperclip, Smile, X, Check } from "lucide-react";
+import { ArrowUp, Bot, ChevronDown, Mic, MicOff, X, Check } from "lucide-react";
 import { Link } from "react-router-dom";
-import { buildDynamicRegistrationSchema, type ApiResponse, type EventDto, type EventListItemDto, type EventsListResponse, type OtpIssuedResponse, type PublicEventResponse, type PublicEventSearchItemDto, type RegistrationConfirmationDto, type TicketCategoryDto } from "@ems/shared";
+import { buildDynamicRegistrationSchema, type ApiResponse, type CampaignDto, type CampaignsListResponse, type EventDto, type EventListItemDto, type EventsListResponse, type OtpIssuedResponse, type PublicEventResponse, type PublicEventSearchItemDto, type RegistrationConfirmationDto, type TicketCategoryDto } from "@ems/shared";
 import { DASHBOARD_STATS_KEY } from "@/hooks/useDashboard";
 import { api, getErrorMessage } from "@/lib/api";
 import { useAuthStore } from "@/stores/authStore";
 import chatbotLogo from "./chatbotlogo.png";
 
-type ChatMessage = { id: string; role: "user" | "assistant"; text: string; error?: boolean; attachment?: { name: string; preview: string } };
-const emojis = ["😀", "😊", "👍", "🙏", "🔥", "💡", "📚", "✅"];
+type ChatMessage = { id: string; role: "user" | "assistant"; text: string; error?: boolean };
 const welcome: ChatMessage = { id: "welcome", role: "assistant", text: "Hey there\nHow can I help you today?" };
 
 type EventDraft = {
@@ -72,11 +71,56 @@ function isDirectPublishRequest(text: string): boolean {
     || /^i (?:want|would like) to publish (?:it|this|the event|my event)(?:\s+please)?[.!]*$/i.test(cleanedText);
 }
 
+function getRequestedEventName(text: string): string {
+  return text
+    .replace(/^\s*(?:(?:can|could)\s+you\s+|i\s+(?:want|need)\s+to\s+)?(?:please\s+)?(?:delete|remove|erase)\b/i, "")
+    .replace(/\b(?:the|my|event|draft|named|called|it|this)\b/gi, " ")
+    .replace(/[^a-z0-9\s-]/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isDirectDeleteRequest(text: string): boolean {
+  return /^\s*(?:(?:(?:please\s+)?(?:delete|remove|erase))\b|(?:(?:can|could)\s+you\s+|i\s+(?:want|need)\s+to\s+)(?:delete|remove|erase)\b)/i.test(text);
+}
+
+function isCampaignSendRequest(text: string): boolean {
+  return /\b(?:campaign|newsletter)\b/i.test(text)
+    && /\b(?:send|email|bhej(?:o|na)?|chalao)\b/i.test(text)
+    && !/\b(?:how|don't|do not|not yet|should i|can i|cannot|can't|never|cancel|kaise|kyun)\b/i.test(text);
+}
+
+function isTicketInventoryRequest(text: string): boolean {
+  return /\b(?:vip|general|ticket|tickets|seat|seats|capacity|available\s+seats|claimed\s+seats)\b/i.test(text)
+    && /\b(?:how many|total|count|number|seats?|tickets?|capacity|available|claimed|left|kitne|kitni|kitna|bache|bachi|remaining)\b/i.test(text);
+}
+
+function getLocalizedInventoryText(text: string, english: string, hinglish: string, hindi: string): string {
+  if (/[\u0900-\u097f]/u.test(text)) return hindi;
+  if (/\b(?:kitne|kitni|kitna|hai|hain|bache|bachi|mere|meri|mein|ke|ki|ka)\b/i.test(text)) return hinglish;
+  return english;
+}
+
 declare global {
   interface Window {
     Razorpay?: new (options: Record<string, unknown>) => { open: () => void };
+    SpeechRecognition?: new () => SpeechRecognitionLike;
+    webkitSpeechRecognition?: new () => SpeechRecognitionLike;
   }
 }
+
+type SpeechRecognitionResultLike = { isFinal: boolean; 0: { transcript: string } };
+type SpeechRecognitionEventLike = { resultIndex: number; results: ArrayLike<SpeechRecognitionResultLike> };
+type SpeechRecognitionLike = {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+};
 
 async function loadRazorpay(): Promise<void> {
   if (window.Razorpay) return;
@@ -90,9 +134,9 @@ async function loadRazorpay(): Promise<void> {
 }
 
 function MessageText({ text }: { text: string }) {
-  const parts = text.split(/(\/(?:event\/[a-z0-9-]+(?:\/confirmation\/[a-z0-9-]+)?|dashboard\/events\/[a-f0-9]+\/wizard|login))/gi);
-  return <>{parts.map((part, index) => /^\/(?:event\/[a-z0-9-]+(?:\/confirmation\/[a-z0-9-]+)?|dashboard\/events\/[a-f0-9]+\/wizard|login)$/i.test(part)
-    ? <Link key={`${part}-${index}`} to={part} className="font-semibold text-indigo-700 underline">{part.includes("/confirmation/") ? "View booking confirmation" : part.startsWith("/event/") ? "Open event registration" : part === "/login" ? "Sign in" : "Open event draft"}</Link>
+  const parts = text.split(/(\/(?:event\/[a-z0-9-]+(?:\/confirmation\/[a-z0-9-]+)?|dashboard(?:\/events(?:\/(?:new|[a-f0-9]+(?:\/(?:wizard|preview))?)?)?|\/(?:contacts|campaigns|profile))?|login))/gi);
+  return <>{parts.map((part, index) => /^\/(?:event\/[a-z0-9-]+(?:\/confirmation\/[a-z0-9-]+)?|dashboard(?:\/events(?:\/(?:new|[a-f0-9]+(?:\/(?:wizard|preview))?)?)?|\/(?:contacts|campaigns|profile))?|login)$/i.test(part)
+    ? <Link key={`${part}-${index}`} to={part} className="font-semibold text-indigo-700 underline">{part.includes("/confirmation/") ? "View booking confirmation" : part.startsWith("/event/") ? "Open event registration" : part === "/login" ? "Sign in" : part.includes("/contacts") ? "Open contacts" : part.includes("/campaigns") ? "Open email campaigns" : part.includes("/profile") ? "Open organization profile" : part.startsWith("/dashboard/events") ? "Open event management" : "Open dashboard"}</Link>
     : <span key={index}>{part}</span>)}</>;
 }
 
@@ -102,8 +146,8 @@ export function ChatbotWidget() {
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([welcome]);
   const [message, setMessage] = useState("");
-  const [attachment, setAttachment] = useState<ChatMessage["attachment"]>();
-  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [speechNotice, setSpeechNotice] = useState("");
   const [loading, setLoading] = useState(false);
   const [eventDraft, setEventDraft] = useState<EventDraft | null>(null);
   const [wizardStep, setWizardStep] = useState(0);
@@ -115,9 +159,15 @@ export function ChatbotWidget() {
   const [publishError, setPublishError] = useState<string | null>(null);
   const [ticketTierWizard, setTicketTierWizard] = useState<TicketTierWizard | null>(null);
   const [ticketTierError, setTicketTierError] = useState<string | null>(null);
+  const [deleteOptions, setDeleteOptions] = useState<EventListItemDto[] | null>(null);
+  const [pendingDeletion, setPendingDeletion] = useState<EventListItemDto | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [campaignOptions, setCampaignOptions] = useState<CampaignDto[] | null>(null);
+  const [pendingCampaignSend, setPendingCampaignSend] = useState<CampaignDto | null>(null);
+  const [campaignSendError, setCampaignSendError] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const speechRecognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const canSend = useMemo(() => Boolean(message.trim()) && !loading, [message, loading]);
   const currentWizardFields = eventDraft ? getWizardFields(eventDraft) : [];
   const currentWizardField = eventDraft && !wizardReview ? currentWizardFields[wizardStep] : undefined;
@@ -146,6 +196,11 @@ export function ChatbotWidget() {
     const timer = window.setTimeout(() => setBookingCooldown((seconds) => Math.max(0, seconds - 1)), 1000);
     return () => window.clearTimeout(timer);
   }, [bookingCooldown]);
+
+  useEffect(() => {
+    if (open || !speechRecognitionRef.current) return;
+    speechRecognitionRef.current.stop();
+  }, [open]);
 
   const finishBooking = (confirmation: RegistrationConfirmationDto, slug: string) => {
     setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: `You're registered for ${confirmation.event.name} (${confirmation.ticketCategoryName}${confirmation.quantity > 1 ? ` × ${confirmation.quantity}` : ""}). Confirmation: /event/${slug}/confirmation/${confirmation.registrationId}` }]);
@@ -487,6 +542,199 @@ export function ChatbotWidget() {
     }
   };
 
+  const deleteSelectedEvent = async (eventToDelete: EventListItemDto) => {
+    setLoading(true);
+    setDeleteError(null);
+    try {
+      const { data } = await api.delete<ApiResponse<{ message: string }>>(`/events/${eventToDelete.id}`);
+      if (!data.success) throw new Error(data.error || "Could not delete the event.");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["events"] }),
+        queryClient.invalidateQueries({ queryKey: ["event", eventToDelete.id] }),
+        queryClient.invalidateQueries({ queryKey: ["eventPreview", eventToDelete.id] }),
+        queryClient.invalidateQueries({ queryKey: DASHBOARD_STATS_KEY }),
+      ]);
+      setPendingDeletion(null);
+      setDeleteOptions(null);
+      setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: `Deleted “${eventToDelete.name}”, including its ticket categories and registrations.` }]);
+    } catch (error) {
+      setDeleteError(getErrorMessage(error, "Could not delete the event. Please try again."));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const cancelDeletion = () => {
+    setPendingDeletion(null);
+    setDeleteOptions(null);
+    setDeleteError(null);
+    setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Okay, the event was kept." }]);
+  };
+
+  const findEventsForDeletion = async (requestText: string) => {
+    if (!user) {
+      setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Sign in to your organization account to delete an event. Guests can still find events and book tickets: /login" }]);
+      return;
+    }
+    setLoading(true);
+    setDeleteError(null);
+    try {
+      const { data } = await api.get<ApiResponse<EventsListResponse>>("/events", { params: { page: 1, limit: 50, status: "all" } });
+      if (!data.success || !data.data) throw new Error(data.error || "Could not load your events.");
+      const organizationEvents = data.data.events;
+      if (organizationEvents.length === 0) {
+        setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "There are no events in your organization to delete." }]);
+        return;
+      }
+      const recentEventId = [...messages].reverse().find((chatMessage) => chatMessage.role === "assistant" && /\/dashboard\/events\/[a-f0-9]{24}\/wizard/i.test(chatMessage.text))?.text.match(/\/dashboard\/events\/([a-f0-9]{24})\/wizard/i)?.[1];
+      const recentEvent = recentEventId ? organizationEvents.find((organizationEvent) => organizationEvent.id === recentEventId) : undefined;
+      const requestedName = getRequestedEventName(requestText).toLowerCase();
+      const matchingEvents = requestedName
+        ? organizationEvents.filter((organizationEvent) => organizationEvent.name.toLowerCase().includes(requestedName))
+        : recentEvent ? [recentEvent] : organizationEvents;
+      if (matchingEvents.length === 1) {
+        setPendingDeletion(matchingEvents[0]!);
+        return;
+      }
+      const eventsToChooseFrom = matchingEvents.length > 0 ? matchingEvents : organizationEvents;
+      setDeleteOptions(eventsToChooseFrom);
+      const prompt = matchingEvents.length
+        ? "Choose the event you want to delete. I’ll ask you to confirm before deleting it."
+        : `I couldn’t find an exact match for “${requestedName}”. Choose an event by name below.`;
+      setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: prompt }]);
+    } catch (error) {
+      setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", error: true, text: getErrorMessage(error, "Could not load your events. Please try again.") }]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const findCampaignsToSend = async () => {
+    if (!user) {
+      setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Sign in to your organization account to manage email campaigns. Guests can still discover events and book tickets: /login" }]);
+      return;
+    }
+    setLoading(true);
+    setCampaignSendError(null);
+    try {
+      const { data } = await api.get<ApiResponse<CampaignsListResponse>>("/campaigns");
+      if (!data.success || !data.data) throw new Error(data.error || "Could not load your campaigns.");
+      const draftCampaigns = data.data.campaigns.filter((campaign) => campaign.status === "draft");
+      if (!draftCampaigns.length) {
+        setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "You don’t have a campaign draft ready to send. Create one first from Email Campaigns." }]);
+      } else if (draftCampaigns.length === 1) {
+        setPendingCampaignSend(draftCampaigns[0]!);
+        setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Review the campaign and confirm before I send it." }]);
+      } else {
+        setCampaignOptions(draftCampaigns);
+        setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Which campaign do you want to send? I’ll ask you to confirm before sending." }]);
+      }
+    } catch (error) {
+      setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", error: true, text: getErrorMessage(error, "Could not load your campaign drafts.") }]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const chooseCampaignToSend = (campaign: CampaignDto) => {
+    setCampaignOptions(null);
+    setPendingCampaignSend(campaign);
+    setCampaignSendError(null);
+  };
+
+  const answerTicketInventoryQuestion = async (requestText: string) => {
+    if (!user) {
+      const signInMessage = getLocalizedInventoryText(requestText,
+        "Sign in to your organization account to view organizer ticket counts. Guests can still browse public events and book tickets: /login",
+        "Organizer ke ticket counts dekhne ke liye apne organization account mein sign in karein. Guests public events dekh aur tickets book kar sakte hain: /login",
+        "आयोजक के टिकट आँकड़े देखने के लिए अपने संगठन खाते में साइन इन करें। अतिथि सार्वजनिक इवेंट देख और टिकट बुक कर सकते हैं: /login");
+      setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: signInMessage }]);
+      return;
+    }
+    setLoading(true);
+    try {
+      const { data: eventResponse } = await api.get<ApiResponse<EventsListResponse>>("/events", { params: { page: 1, limit: 50, status: "all" } });
+      if (!eventResponse.success || !eventResponse.data) throw new Error(eventResponse.error || "Could not load your events.");
+      const normalizedRequest = requestText.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+      const requestWords = new Set(normalizedRequest.split(" ").filter((word) => word.length > 2 && !["how", "many", "total", "number", "seats", "seat", "tickets", "ticket", "capacity", "available", "claimed", "left", "count", "show", "tell", "please", "kitne", "kitni", "kitna", "bache", "bachi", "hai", "hain", "mein", "ke", "ki", "ka", "the", "for", "in", "of", "event", "events", "my", "mere", "meri", "mujhe"].includes(word)));
+      const scoredEvents = eventResponse.data.events.map((eventItem) => {
+        const eventWords = eventItem.name.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 2);
+        const overlap = eventWords.filter((word) => requestWords.has(word)).length;
+        return { event: eventItem, overlap };
+      }).filter((item) => item.overlap > 0).sort((first, second) => second.overlap - first.overlap);
+
+      if (!scoredEvents.length) {
+        const ownedEvents = eventResponse.data.events.slice(0, 8).map((eventItem) => eventItem.name);
+        const answer = ownedEvents.length
+          ? getLocalizedInventoryText(requestText, `Which event should I check? Your events include: ${ownedEvents.join(", ")}.`, `Kaunse event ke seats dekhne hain? Aapke events: ${ownedEvents.join(", ")}.`, `किस इवेंट के टिकट देखने हैं? आपके इवेंट: ${ownedEvents.join(", ")}।`)
+          : getLocalizedInventoryText(requestText, "No events were found in your organization.", "Aapke organization mein abhi koi event nahi mila.", "आपके संगठन में अभी कोई इवेंट नहीं मिला।");
+        setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: answer }]);
+        return;
+      }
+      const topScore = scoredEvents[0]!.overlap;
+      const matchingEvents = scoredEvents.filter((item) => item.overlap === topScore);
+      if (matchingEvents.length > 1) {
+        const eventNames = matchingEvents.map((item) => item.event.name).join(", ");
+        const answer = getLocalizedInventoryText(requestText, `Which event do you mean? Matches: ${eventNames}.`, `Kaunsa event? Match hue: ${eventNames}.`, `आप किस इवेंट की बात कर रहे हैं? ये इवेंट मिले: ${eventNames}।`);
+        setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: answer }]);
+        return;
+      }
+
+      const selectedEvent = matchingEvents[0]!.event;
+      const { data: ticketResponse } = await api.get<ApiResponse<{ tickets: TicketCategoryDto[] }>>(`/events/${selectedEvent.id}/tickets`);
+      if (!ticketResponse.success || !ticketResponse.data) throw new Error(ticketResponse.error || "Could not load ticket categories.");
+      const eventWords = selectedEvent.name.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 2);
+      const requestedTicketWords = [...requestWords].filter((word) => !eventWords.includes(word));
+      const matchingTickets = ticketResponse.data.tickets.filter((ticket) => {
+        const ticketWords = ticket.name.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 2);
+        return ticketWords.some((word) => requestedTicketWords.includes(word));
+      });
+      const ticketCategories = requestedTicketWords.length ? matchingTickets : ticketResponse.data.tickets;
+      if (!ticketCategories.length) {
+        const requestedCategory = requestedTicketWords.join(" ");
+        const answer = requestedTicketWords.length
+          ? getLocalizedInventoryText(requestText, `I couldn't find a “${requestedCategory}” ticket category for “${selectedEvent.name}”.`, `“${selectedEvent.name}” mein “${requestedCategory}” ticket category nahi mili.`, `“${selectedEvent.name}” में “${requestedCategory}” टिकट श्रेणी नहीं मिली।`)
+          : getLocalizedInventoryText(requestText, `There are no ticket categories for “${selectedEvent.name}” yet.`, `“${selectedEvent.name}” ke liye abhi koi ticket category nahi hai.`, `“${selectedEvent.name}” के लिए अभी कोई टिकट श्रेणी नहीं है।`);
+        setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: answer }]);
+        return;
+      }
+      const ticketSummary = ticketCategories.map((ticket) => getLocalizedInventoryText(requestText,
+        `${ticket.name}: ${ticket.quantity} total, ${ticket.registeredCount} booked, ${ticket.remainingSeats} left${ticket.price > 0 ? ` (₹${ticket.price.toLocaleString("en-IN")})` : " (free)"}`,
+        `${ticket.name}: ${ticket.quantity} total, ${ticket.registeredCount} book ho chuki, ${ticket.remainingSeats} baaki${ticket.price > 0 ? ` (₹${ticket.price.toLocaleString("en-IN")})` : " (free)"}`,
+        `${ticket.name}: कुल ${ticket.quantity}, ${ticket.registeredCount} बुक, ${ticket.remainingSeats} बाकी${ticket.price > 0 ? ` (₹${ticket.price.toLocaleString("en-IN")})` : " (मुफ़्त)"}`)).join("\n");
+      const answer = getLocalizedInventoryText(requestText, `Ticket counts for “${selectedEvent.name}”:\n${ticketSummary}`, `“${selectedEvent.name}” ke ticket counts:\n${ticketSummary}`, `“${selectedEvent.name}” के टिकट आँकड़े:\n${ticketSummary}`);
+      setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: answer }]);
+    } catch (error) {
+      setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", error: true, text: getErrorMessage(error, "Could not load ticket counts for your event.") }]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const sendSelectedCampaign = async (campaign: CampaignDto) => {
+    setLoading(true);
+    setCampaignSendError(null);
+    try {
+      const { data } = await api.post<ApiResponse<{ campaign: CampaignDto }>>(`/campaigns/${campaign.id}/send`);
+      if (!data.success || !data.data?.campaign) throw new Error(data.error || "Campaign could not be sent.");
+      await queryClient.invalidateQueries({ queryKey: ["campaigns"] });
+      setCampaignOptions(null);
+      setPendingCampaignSend(null);
+      setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: `“${data.data!.campaign.subject}” was sent to ${data.data!.campaign.sentCount} opted-in contacts.` }]);
+    } catch (error) {
+      setCampaignSendError(getErrorMessage(error, "Campaign could not be sent. Check the opted-in audience and sender configuration."));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const cancelCampaignSend = () => {
+    setCampaignOptions(null);
+    setPendingCampaignSend(null);
+    setCampaignSendError(null);
+    setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Okay, the campaign was not sent." }]);
+  };
+
   useEffect(() => {
     if (!inputRef.current) return;
     inputRef.current.style.height = "47px";
@@ -497,12 +745,37 @@ export function ChatbotWidget() {
     event.preventDefault();
     const text = message.trim();
     if (!text || loading) return;
-    const userMessage: ChatMessage = { id: crypto.randomUUID(), role: "user", text, attachment };
+    const userMessage: ChatMessage = { id: crypto.randomUUID(), role: "user", text };
     const conversation = [...messages, userMessage];
     setMessages(conversation);
     setMessage("");
-    setAttachment(undefined);
-    setEmojiOpen(false);
+    setSpeechNotice("");
+
+    if (isCampaignSendRequest(text)) {
+      setBooking(null);
+      setTicketTierWizard(null);
+      setEventDraft(null);
+      setWizardReview(false);
+      setPublishOptions(null);
+      setDeleteOptions(null);
+      setPendingDeletion(null);
+      setCampaignOptions(null);
+      setPendingCampaignSend(null);
+      await findCampaignsToSend();
+      return;
+    }
+
+    if (isDirectDeleteRequest(text)) {
+      setBooking(null);
+      setTicketTierWizard(null);
+      setEventDraft(null);
+      setWizardReview(false);
+      setPublishOptions(null);
+      setPendingDeletion(null);
+      setDeleteOptions(null);
+      await findEventsForDeletion(text);
+      return;
+    }
 
     if (booking) {
       await advanceBooking(text);
@@ -510,6 +783,18 @@ export function ChatbotWidget() {
     }
     if (ticketTierWizard) {
       await advanceTicketTier(text);
+      return;
+    }
+
+    if (isTicketInventoryRequest(text)) {
+      setEventDraft(null);
+      setWizardReview(false);
+      setPublishOptions(null);
+      setDeleteOptions(null);
+      setPendingDeletion(null);
+      setCampaignOptions(null);
+      setPendingCampaignSend(null);
+      await answerTicketInventoryQuestion(text);
       return;
     }
 
@@ -611,24 +896,61 @@ export function ChatbotWidget() {
     }
   };
 
-  const onFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith("image/") || file.size > 5 * 1024 * 1024) {
-      setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", error: true, text: "Choose an image smaller than 5 MB." }]);
-      event.target.value = "";
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => setAttachment({ name: file.name, preview: String(reader.result) });
-    reader.readAsDataURL(file);
-    event.target.value = "";
-  };
-
   const onInputKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && window.innerWidth > 768) {
       event.preventDefault();
       void sendMessage(event);
+    }
+  };
+
+  const toggleVoiceInput = () => {
+    setSpeechNotice("");
+    if (speechRecognitionRef.current) {
+      speechRecognitionRef.current.stop();
+      return;
+    }
+
+    const RecognitionConstructor = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!RecognitionConstructor) {
+      setSpeechNotice("Voice input is unavailable in this browser. Try a current Chrome or Edge browser over HTTPS or localhost.");
+      return;
+    }
+
+    const recognition = new RecognitionConstructor();
+    recognition.lang = navigator.language || "en-IN";
+    recognition.continuous = false;
+    recognition.interimResults = false;
+    recognition.onresult = (event) => {
+      const spokenText = Array.from(event.results)
+        .slice(event.resultIndex)
+        .filter((result) => result.isFinal)
+        .map((result) => result[0].transcript.trim())
+        .filter(Boolean)
+        .join(" ");
+      if (spokenText) setMessage((currentMessage) => [currentMessage.trim(), spokenText].filter(Boolean).join(" "));
+    };
+    recognition.onerror = (event) => {
+      const notice = event.error === "not-allowed" || event.error === "service-not-allowed"
+        ? "Allow microphone access in your browser to use voice input."
+        : event.error === "no-speech"
+          ? "I didn’t hear anything. Tap the microphone and try again."
+          : "Voice input stopped. Please try again.";
+      setSpeechNotice(notice);
+      setIsRecording(false);
+      speechRecognitionRef.current = null;
+    };
+    recognition.onend = () => {
+      setIsRecording(false);
+      speechRecognitionRef.current = null;
+    };
+    speechRecognitionRef.current = recognition;
+    setIsRecording(true);
+    try {
+      recognition.start();
+    } catch {
+      speechRecognitionRef.current = null;
+      setIsRecording(false);
+      setSpeechNotice("Could not start voice input. Please check microphone access and try again.");
     }
   };
 
@@ -647,7 +969,6 @@ export function ChatbotWidget() {
           {messages.map((item) => item.role === "user" ? (
             <div key={item.id} className="flex flex-col items-end gap-2">
               <p className="max-w-[75%] whitespace-pre-wrap rounded-[13px] rounded-br-[3px] bg-indigo-700 px-4 py-3 text-[0.95rem] leading-6 text-white">{item.text}</p>
-              {item.attachment && <img src={item.attachment.preview} alt={item.attachment.name} className="max-h-40 w-1/2 rounded-xl object-cover" />}
             </div>
           ) : (
             <div key={item.id} className="flex items-end gap-3">
@@ -711,6 +1032,10 @@ export function ChatbotWidget() {
             </div>
           )}
           {ticketTierWizard && <div className="ml-12 w-[calc(100%-3rem)] max-w-[360px] rounded-2xl border border-indigo-100 bg-white p-4 shadow-sm"><div className="mb-3 rounded-xl bg-indigo-50 px-3 py-2.5 text-sm leading-5 text-slate-800"><span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-indigo-600">Ticket category · Step {ticketTierWizard.step + 1} of 3</span>{ticketTierWizard.step === 0 ? `What should the ticket category be called for “${ticketTierWizard.event.name}”?` : ticketTierWizard.step === 1 ? `How many “${ticketTierWizard.name}” tickets should be available?` : `What is the price in rupees for “${ticketTierWizard.name}”? Enter 0 for a free ticket.`}{ticketTierWizard.step === 2 && <span className="mt-1 block text-xs text-slate-600">Capacity: {ticketTierWizard.quantity} seats</span>}</div>{ticketTierError && <p className="mb-2 rounded-lg bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700">{ticketTierError}</p>}</div>}
+          {deleteOptions && deleteOptions.length > 0 && <div className="ml-12 w-[calc(100%-3rem)] max-w-[360px] rounded-2xl border border-indigo-100 bg-white p-4 shadow-sm"><p className="mb-3 text-sm font-semibold text-slate-800">Choose the event by name</p><div className="space-y-2">{deleteOptions.map((eventToDelete) => <button key={eventToDelete.id} type="button" disabled={loading} onClick={() => { setPendingDeletion(eventToDelete); setDeleteOptions(null); setDeleteError(null); }} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-left hover:border-indigo-400 hover:bg-indigo-50 disabled:opacity-60"><span className="block text-sm font-semibold text-slate-900">{eventToDelete.name}</span><span className="mt-0.5 block text-xs text-slate-500">{eventToDelete.category}{eventToDelete.date ? ` · ${new Date(eventToDelete.date).toLocaleDateString()}` : ""} · {eventToDelete.status}</span></button>)}</div><button type="button" onClick={cancelDeletion} className="mt-3 text-xs font-medium text-slate-500 hover:text-slate-800">Cancel</button></div>}
+          {pendingDeletion && <div className="ml-12 w-[calc(100%-3rem)] max-w-[360px] rounded-2xl border border-rose-200 bg-white p-4 shadow-sm"><p className="text-sm font-semibold leading-5 text-slate-900">Are you sure you want to delete “{pendingDeletion.name}”?</p><p className="mt-2 text-xs leading-5 text-slate-600">This permanently removes the event, its ticket categories, and registration records. This cannot be undone.</p>{deleteError && <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700">{deleteError}</p>}<div className="mt-4 flex gap-2"><button type="button" disabled={loading} onClick={() => void deleteSelectedEvent(pendingDeletion)} className="rounded-lg bg-rose-600 px-3 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-60">{loading ? "Deleting…" : "Yes, delete it"}</button><button type="button" disabled={loading} onClick={cancelDeletion} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">No, keep it</button></div></div>}
+          {campaignOptions && campaignOptions.length > 0 && <div className="ml-12 w-[calc(100%-3rem)] max-w-[360px] rounded-2xl border border-indigo-100 bg-white p-4 shadow-sm"><p className="mb-3 text-sm font-semibold text-slate-800">Choose a campaign to review</p><div className="space-y-2">{campaignOptions.map((campaign) => <button key={campaign.id} type="button" disabled={loading} onClick={() => chooseCampaignToSend(campaign)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-left hover:border-indigo-400 hover:bg-indigo-50 disabled:opacity-60"><span className="block text-sm font-semibold text-slate-900">{campaign.subject}</span><span className="mt-1 block text-xs text-slate-500">Audience: {campaign.audienceStatus}{campaign.audienceTag ? ` · ${campaign.audienceTag}` : ""}</span></button>)}</div><button type="button" onClick={cancelCampaignSend} className="mt-3 text-xs font-medium text-slate-500 hover:text-slate-800">Cancel</button></div>}
+          {pendingCampaignSend && <div className="ml-12 w-[calc(100%-3rem)] max-w-[360px] rounded-2xl border border-amber-200 bg-white p-4 shadow-sm"><p className="text-sm font-semibold text-slate-900">Send “{pendingCampaignSend.subject}”?</p><div className="mt-3 max-h-28 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-700">{pendingCampaignSend.body}</div><p className="mt-3 text-xs leading-5 text-slate-600">Audience: {pendingCampaignSend.audienceStatus}{pendingCampaignSend.audienceTag ? ` · ${pendingCampaignSend.audienceTag}` : ""}. This will email eligible contacts who opted in; sent emails cannot be recalled.</p>{campaignSendError && <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700">{campaignSendError}</p>}<div className="mt-4 flex flex-wrap gap-2"><button type="button" disabled={loading} onClick={() => void sendSelectedCampaign(pendingCampaignSend)} className="rounded-lg bg-indigo-700 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-800 disabled:opacity-60">{loading ? "Sending…" : "Yes, send campaign"}</button><button type="button" disabled={loading} onClick={cancelCampaignSend} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">No, keep as draft</button></div></div>}
           {loading && <div className="flex items-end gap-3"><span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-indigo-700 text-white"><Bot size={18} /></span><div className="rounded-xl bg-indigo-50 px-4 py-5"><span className="flex gap-1">{[0, 1, 2].map((i) => <span key={i} className="h-2 w-2 animate-bounce rounded-full bg-indigo-500" style={{ animationDelay: `${i * 120}ms` }} />)}</span></div></div>}
         </div>
 
@@ -723,15 +1048,14 @@ export function ChatbotWidget() {
           )}
           {booking && <div className="mb-3 px-1" aria-label={`Booking progress: ${bookingProgress}%`}><div className="mb-1.5 flex items-center justify-between text-xs font-medium text-slate-500"><span>Booking progress</span><span>{bookingCompleted} of {bookingStepTotal} · {bookingProgress}%</span></div><div className="h-1.5 overflow-hidden rounded-full bg-indigo-100"><div className="h-full rounded-full bg-indigo-600 transition-all duration-300" style={{ width: `${bookingProgress}%` }} /></div></div>}
           {ticketTierWizard && <div className="mb-3 px-1" aria-label={`Ticket form progress: ${Math.round((ticketTierWizard.step / 3) * 100)}%`}><div className="mb-1.5 flex items-center justify-between text-xs font-medium text-slate-500"><span>Ticket category progress</span><span>{ticketTierWizard.step} of 3 · {Math.round((ticketTierWizard.step / 3) * 100)}%</span></div><div className="h-1.5 overflow-hidden rounded-full bg-indigo-100"><div className="h-full rounded-full bg-indigo-600 transition-all duration-300" style={{ width: `${Math.round((ticketTierWizard.step / 3) * 100)}%` }} /></div></div>}
-          {attachment && <div className="mb-2 flex items-center justify-between rounded-xl bg-indigo-50 px-3 py-2 text-sm font-semibold text-slate-600"><span className="truncate">{attachment.name}</span><button type="button" onClick={() => setAttachment(undefined)} className="grid h-7 w-7 place-items-center rounded-full text-rose-600 hover:bg-white" aria-label="Remove attachment"><X size={16} /></button></div>}
-          {!wizardReview && !publishOptions && (!booking || ["event", "quantity", "attendee", "otp"].includes(booking.stage)) && <form onSubmit={sendMessage} className="relative flex items-end rounded-[32px] bg-white shadow-sm outline outline-1 outline-indigo-200 focus-within:outline-2 focus-within:outline-indigo-700">
-              {emojiOpen && <div className="absolute bottom-14 right-8 grid grid-cols-4 gap-1 rounded-2xl border bg-white p-2 shadow-lg">{emojis.map((emoji) => <button key={emoji} type="button" onClick={() => { setMessage((value) => value + emoji); setEmojiOpen(false); inputRef.current?.focus(); }} className="grid h-9 w-9 place-items-center rounded-xl hover:bg-indigo-50">{emoji}</button>)}</div>}
+          {!wizardReview && !publishOptions && !deleteOptions && !pendingDeletion && !campaignOptions && !pendingCampaignSend && (!booking || ["event", "quantity", "attendee", "otp"].includes(booking.stage)) && <form onSubmit={sendMessage} className="relative flex items-end rounded-[32px] bg-white shadow-sm outline outline-1 outline-indigo-200 focus-within:outline-2 focus-within:outline-indigo-700">
               <textarea ref={inputRef} value={message} onChange={(event) => setMessage((booking?.stage === "otp" ? event.target.value.replace(/\D/g, "").slice(0, 6) : event.target.value))} onKeyDown={onInputKeyDown} required rows={1} maxLength={booking?.stage === "otp" ? 6 : 2000} placeholder={ticketTierWizard ? ["Ticket category name", "Number of seats", "Price in INR"][ticketTierWizard.step] : booking?.stage === "otp" ? "6-digit code" : booking?.stage === "quantity" ? "Number of tickets" : currentBookingField ? currentBookingField.placeholder || `Enter ${currentBookingField.label}` : currentWizardField ? wizardQuestions[currentWizardField].placeholder : "Message..."} className="max-h-[180px] min-h-[47px] flex-1 resize-none rounded-[inherit] border-0 bg-transparent py-3.5 pl-4 text-[0.95rem] outline-none placeholder:text-slate-400" aria-label={ticketTierWizard ? "Ticket category detail" : currentBookingField?.label || (currentWizardField ? wizardQuestions[currentWizardField].title : "Message to EventCraft assistant")} />
               <div className="flex h-[47px] items-center gap-1 pr-2">
-                {!eventDraft && !booking && !ticketTierWizard && <><button type="button" onClick={() => setEmojiOpen((value) => !value)} className="grid h-9 w-9 place-items-center rounded-full text-indigo-500 hover:bg-indigo-50" aria-label="Pick emoji"><Smile size={19} /></button><button type="button" onClick={() => fileRef.current?.click()} className="grid h-9 w-9 place-items-center rounded-full text-indigo-500 hover:bg-indigo-50" aria-label="Attach image"><Paperclip size={19} /></button><input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={onFileChange} hidden /></>}
+                <button type="button" onClick={toggleVoiceInput} disabled={loading} className={`grid h-9 w-9 place-items-center rounded-full transition ${isRecording ? "animate-pulse bg-rose-50 text-rose-600" : "text-indigo-500 hover:bg-indigo-50"} disabled:opacity-50`} aria-label={isRecording ? "Stop voice input" : "Start voice input"} title={isRecording ? "Listening… tap to stop" : "Speak your message"}>{isRecording ? <MicOff size={19} /> : <Mic size={19} />}</button>
                 {canSend && <button type="submit" className="grid h-9 w-9 place-items-center rounded-full bg-indigo-700 text-white hover:bg-indigo-800" aria-label={eventDraft ? "Save and continue" : "Send message"}><ArrowUp size={19} /></button>}
               </div>
             </form>}
+          {speechNotice && <p role="status" className="mt-2 px-2 text-xs text-rose-600">{speechNotice}</p>}
         </footer>
       </section>
       <button type="button" onClick={() => setOpen((value) => !value)} className={`grid h-14 w-14 place-items-center overflow-hidden rounded-full bg-indigo-700 text-white shadow-lg transition hover:bg-indigo-800 ${open ? "rotate-90" : ""}`} aria-label={open ? "Close chatbot" : "Open chatbot"}>

@@ -1,4 +1,4 @@
-import type { CookieOptions } from "express";
+import type { CookieOptions, Request } from "express";
 import jwt from "jsonwebtoken";
 import type { OrganizationRole } from "@ems/shared";
 import { env } from "../config/env.js";
@@ -57,4 +57,23 @@ export function getAuthCookieOptions(): CookieOptions {
 
 export function getClearAuthCookieOptions(): CookieOptions {
   return getBaseAuthCookieOptions();
+}
+
+export function extractRequestAuthToken(
+  req: Pick<Request, "cookies" | "headers">
+): string | null {
+  const cookieToken = req.cookies?.[AUTH_COOKIE_NAME];
+  if (typeof cookieToken === "string" && cookieToken.trim()) {
+    return cookieToken.trim();
+  }
+
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === "string") {
+    const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+    if (bearerMatch?.[1]?.trim()) {
+      return bearerMatch[1].trim();
+    }
+  }
+
+  return null;
 }

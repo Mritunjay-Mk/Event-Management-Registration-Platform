@@ -60,6 +60,7 @@ app.use(
       callback(new AppError("Origin not allowed by CORS", 403));
     },
     credentials: true,
+    allowedHeaders: ["Content-Type", "Authorization"],
   })
 );
 

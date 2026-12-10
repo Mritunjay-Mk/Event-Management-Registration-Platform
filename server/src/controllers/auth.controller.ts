@@ -70,7 +70,7 @@ export async function sendSignupOtp(
 
 export async function signup(
   req: Request,
-  res: Response<ApiResponse<{ organization: AuthOrganization }>>,
+  res: Response<ApiResponse<{ organization: AuthOrganization; token: string }>>,
   next: NextFunction
 ): Promise<void> {
   try {
@@ -120,6 +120,7 @@ export async function signup(
       success: true,
       data: {
         organization: serializeOrganization(org),
+        token,
       },
     });
   } catch (error) {
@@ -129,7 +130,7 @@ export async function signup(
 
 export async function login(
   req: Request,
-  res: Response<ApiResponse<{ organization: AuthOrganization }>>,
+  res: Response<ApiResponse<{ organization: AuthOrganization; token: string }>>,
   next: NextFunction
 ): Promise<void> {
   try {
@@ -159,6 +160,7 @@ export async function login(
       success: true,
       data: {
         organization: serializeOrganization(org),
+        token,
       },
     });
   } catch (error) {

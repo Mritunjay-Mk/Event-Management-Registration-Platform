@@ -12,10 +12,23 @@ import type {
   UpdateOrganizationProfileInput,
   VerifyResetOtpInput,
 } from "@ems/shared";
-import { api, getErrorMessage, isApiError } from "@/lib/api";
+import {
+  api,
+  clearStoredAuthToken,
+  getErrorMessage,
+  isApiError,
+  registerUnauthorizedSessionHandler,
+  setStoredAuthToken,
+} from "@/lib/api";
+import { queryClient } from "@/lib/queryClient";
 import { useAuthStore } from "@/stores/authStore";
 
 export const AUTH_QUERY_KEY = ["auth", "me"] as const;
+
+registerUnauthorizedSessionHandler(() => {
+  useAuthStore.getState().clearAuth();
+  queryClient.setQueryData(AUTH_QUERY_KEY, null);
+});
 
 async function fetchCurrentOrganization(): Promise<AuthOrganization | null> {
   try {
@@ -49,13 +62,13 @@ export function useLogin() {
 
   return useMutation({
     mutationFn: async (credentials: LoginInput): Promise<AuthOrganization> => {
-      const { data } = await api.post<ApiResponse<{ organization: AuthOrganization }>>(
-        "/auth/login",
-        credentials
-      );
+      const { data } = await api.post<
+        ApiResponse<{ organization: AuthOrganization; token?: string }>
+      >("/auth/login", credentials);
       if (!data.success || !data.data) {
         throw new Error(data.error || "Login failed");
       }
+      setStoredAuthToken(data.data.token);
       return data.data.organization;
     },
     onSuccess: (organization) => {
@@ -114,13 +127,13 @@ export function useSignup() {
         formData.append("logo", logoFile);
       }
 
-      const { data } = await api.post<ApiResponse<{ organization: AuthOrganization }>>(
-        "/auth/signup",
-        formData
-      );
+      const { data } = await api.post<
+        ApiResponse<{ organization: AuthOrganization; token?: string }>
+      >("/auth/signup", formData);
       if (!data.success || !data.data) {
         throw new Error(data.error || "Sign up failed");
       }
+      setStoredAuthToken(data.data.token);
       return data.data.organization;
     },
     onSuccess: (organization) => {
@@ -189,6 +202,7 @@ export function useResetPassword() {
       return data.data?.message || "Password reset successfully";
     },
     onSuccess: (message) => {
+      clearStoredAuthToken();
       clearAuth();
       queryClient.setQueryData(AUTH_QUERY_KEY, null);
       toast.success(message);
@@ -205,18 +219,25 @@ export function useLogout() {
 
   return useMutation({
     mutationFn: async () => {
-      await api.post("/auth/logout");
+      try {
+        await api.post("/auth/logout");
+      } finally {
+        clearStoredAuthToken();
+      }
     },
-    onSuccess: () => {
+    onSettled: () => {
+      clearStoredAuthToken();
       clearAuth();
       queryClient.setQueryData(AUTH_QUERY_KEY, null);
       queryClient.removeQueries({
         predicate: (query) => query.queryKey[0] !== "health",
       });
+    },
+    onSuccess: () => {
       toast.info("Signed out");
     },
     onError: (error) => {
-      toast.error(getErrorMessage(error, "Failed to log out"));
+      toast.error(getErrorMessage(error, "Signed out locally"));
     },
   });
 }

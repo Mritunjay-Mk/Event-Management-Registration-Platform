@@ -19,7 +19,7 @@ import type {
   LoginInput,
 } from "@ems/shared";
 import { AUTH_QUERY_KEY } from "@/hooks/useAuth";
-import { api, getErrorMessage } from "@/lib/api";
+import { api, getErrorMessage, setStoredAuthToken } from "@/lib/api";
 import { useAuthStore } from "@/stores/authStore";
 
 export interface AdminOrgFilters {
@@ -52,13 +52,13 @@ export function useAdminLogin() {
 
   return useMutation({
     mutationFn: async (credentials: LoginInput): Promise<AuthOrganization> => {
-      const { data } = await api.post<ApiResponse<{ organization: AuthOrganization }>>(
-        "/admin/login",
-        credentials
-      );
+      const { data } = await api.post<
+        ApiResponse<{ organization: AuthOrganization; token?: string }>
+      >("/admin/login", credentials);
       if (!data.success || !data.data?.organization) {
         throw new Error(data.error || "Admin login failed");
       }
+      setStoredAuthToken(data.data.token);
       return data.data.organization;
     },
     onSuccess: (organization) => {

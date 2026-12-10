@@ -16,6 +16,64 @@ function normalizeApiBaseUrl(rawUrl?: string): string {
 }
 
 const API_BASE_URL = normalizeApiBaseUrl(import.meta.env?.VITE_API_URL);
+const CROSS_ORIGIN_TOKEN_STORAGE_KEY = "ems_auth_token";
+let inMemoryAuthToken: string | null = null;
+let unauthorizedSessionHandler: (() => void) | null = null;
+
+export function isCrossOriginApi(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return new URL(API_BASE_URL, window.location.origin).origin !== window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
+export function getStoredAuthToken(): string | null {
+  if (!isCrossOriginApi()) return null;
+  if (inMemoryAuthToken) return inMemoryAuthToken;
+  try {
+    const token = window.localStorage.getItem(CROSS_ORIGIN_TOKEN_STORAGE_KEY);
+    if (token && token.trim()) {
+      inMemoryAuthToken = token.trim();
+      return inMemoryAuthToken;
+    }
+  } catch {
+    // Ignore restricted Web Storage access and rely on in-memory token.
+  }
+  return null;
+}
+
+export function setStoredAuthToken(token?: string | null): void {
+  if (!isCrossOriginApi()) return;
+  const cleaned = typeof token === "string" ? token.trim() : "";
+  if (!cleaned) return;
+  inMemoryAuthToken = cleaned;
+  try {
+    window.localStorage.setItem(CROSS_ORIGIN_TOKEN_STORAGE_KEY, cleaned);
+  } catch {
+    // Ignore restricted Web Storage access.
+  }
+}
+
+export function clearStoredAuthToken(): void {
+  inMemoryAuthToken = null;
+  try {
+    window.localStorage.removeItem(CROSS_ORIGIN_TOKEN_STORAGE_KEY);
+  } catch {
+    // Ignore restricted Web Storage access.
+  }
+}
+
+export function registerUnauthorizedSessionHandler(handler: () => void): void {
+  unauthorizedSessionHandler = handler;
+}
+
+function isCredentialOrPublicEndpoint(endpoint: string): boolean {
+  return /^\/?(?:auth\/(?:login|signup|forgot-password|verify-reset-otp|reset-password)|admin\/login|public\/)/i.test(
+    endpoint.trim()
+  );
+}
 
 export type QueryParamValue = string | number | boolean | null | undefined;
 
@@ -118,6 +176,13 @@ async function request<T>(
     headers.set("Content-Type", "application/json");
   }
 
+  if (isCrossOriginApi() && !headers.has("Authorization")) {
+    const token = getStoredAuthToken();
+    if (token) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
+  }
+
   const response = await fetch(url, {
     method,
     credentials: "include",
@@ -132,6 +197,10 @@ async function request<T>(
   });
 
   if (!response.ok) {
+    if (response.status === 401 && !isCredentialOrPublicEndpoint(endpoint)) {
+      clearStoredAuthToken();
+      unauthorizedSessionHandler?.();
+    }
     const errorData = await parseErrorBody(response);
     const errorMessage =
       extractMessageFromData(errorData) ||

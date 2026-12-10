@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { Organization, type IOrganization } from "../models/Organization.js";
-import { AUTH_COOKIE_NAME, verifyAuthToken } from "../utils/jwt.js";
+import { extractRequestAuthToken, verifyAuthToken } from "../utils/jwt.js";
 import { AppError } from "./errorHandler.js";
 
 declare global {
@@ -17,8 +17,8 @@ export async function requireAuth(
   next: NextFunction
 ): Promise<void> {
   try {
-    const token = req.cookies?.[AUTH_COOKIE_NAME];
-    if (!token || typeof token !== "string") {
+    const token = extractRequestAuthToken(req);
+    if (!token) {
       throw new AppError("Authentication required", 401);
     }
 

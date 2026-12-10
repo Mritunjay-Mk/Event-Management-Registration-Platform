@@ -41,7 +41,7 @@ import {
 
 export async function adminLogin(
   req: Request,
-  res: Response<ApiResponse<{ organization: AuthOrganization }>>,
+  res: Response<ApiResponse<{ organization: AuthOrganization; token: string }>>,
   next: NextFunction
 ): Promise<void> {
   try {
@@ -75,6 +75,7 @@ export async function adminLogin(
       success: true,
       data: {
         organization: serializeOrganization(org),
+        token,
       },
     });
   } catch (error) {

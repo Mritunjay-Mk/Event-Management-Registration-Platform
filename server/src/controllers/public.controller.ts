@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import mongoose from "mongoose";
+import crypto from "node:crypto";
 import { customAlphabet } from "nanoid";
 import {
   buildDynamicRegistrationSchema,
@@ -8,14 +9,18 @@ import {
   type EventDto,
   type OtpIssuedResponse,
   type PublicEventResponse,
+  type PublicEventSearchItemDto,
   type PublicRegisterBodyInput,
   type PublicSendRegistrationOtpBodyInput,
+  type PublicCreatePaymentOrderInput,
   type RegistrationConfirmationDto,
 } from "@ems/shared";
 import { AppError } from "../middleware/errorHandler.js";
 import { Event } from "../models/Event.js";
 import { Registration, type IRegistration } from "../models/Registration.js";
 import { TicketCategory } from "../models/TicketCategory.js";
+import { PaymentAttempt } from "../models/PaymentAttempt.js";
+import { env } from "../config/env.js";
 import { upsertContactFromRegistration } from "../services/crm.js";
 import { sendRegistrationConfirmationEmail } from "../services/mailer.js";
 import { issueOtp, verifyOtpCode } from "../services/otp.js";
@@ -28,18 +33,20 @@ const generateRegistrationCode = customAlphabet(
 );
 
 async function releaseClaimedSeat(
-  ticketId: mongoose.Types.ObjectId
+  ticketId: mongoose.Types.ObjectId,
+  quantity = 1
 ): Promise<void> {
   await TicketCategory.updateOne(
     { _id: ticketId, registeredCount: { $gt: 0 } },
-    { $inc: { registeredCount: -1 } }
+    { $inc: { registeredCount: -quantity } }
   );
 }
 
 function buildRegistrationConfirmationDto(
   registration: IRegistration,
   eventDto: EventDto,
-  ticketCategoryName: string
+  ticketCategoryName: string,
+  quantity = 1
 ): RegistrationConfirmationDto {
   return {
     registrationId: registration.registrationId,
@@ -47,6 +54,7 @@ function buildRegistrationConfirmationDto(
     email: registration.email,
     phone: registration.phone,
     ticketCategoryName,
+    quantity,
     createdAt: registration.createdAt.toISOString(),
     event: {
       id: eventDto.id,
@@ -104,6 +112,48 @@ export async function getPublicEventBySlug(
   }
 }
 
+export async function searchPublicEvents(
+  req: Request,
+  res: Response<ApiResponse<{ events: PublicEventSearchItemDto[] }>>,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const query = String(req.query.query ?? "").trim().slice(0, 100);
+    if (query.length < 2) {
+      throw new AppError("Enter at least 2 characters to search events.", 400);
+    }
+    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const matchingEvents = await Event.find({
+      status: "published",
+      $or: [
+        { name: { $regex: escaped, $options: "i" } },
+        { category: { $regex: escaped, $options: "i" } },
+        { description: { $regex: escaped, $options: "i" } },
+      ],
+    })
+      .select("name slug category date status registrationsClosed registrationStart registrationEnd maxRegistrations")
+      .sort({ date: 1 })
+      .limit(5);
+    const searchResults = await Promise.all(
+      matchingEvents.map(async (event) => {
+        const ticketCategories = await TicketCategory.find({ eventId: event._id }).sort({ createdAt: 1 });
+        const publicEvent = serializePublicEvent(event);
+        return {
+          slug: event.slug,
+          name: event.name,
+          category: event.category,
+          date: event.date ? new Date(event.date).toISOString() : null,
+          tickets: ticketCategories.map(serializeTicket),
+          availability: getRegistrationAvailability(publicEvent, ticketCategories),
+        };
+      })
+    );
+    res.status(200).json({ success: true, data: { events: searchResults } });
+  } catch (error) {
+    next(error);
+  }
+}
+
 async function prepareValidatedPublicRegistration(
   rawSlug: string | undefined,
   body: PublicSendRegistrationOtpBodyInput
@@ -113,7 +163,7 @@ async function prepareValidatedPublicRegistration(
     throw new AppError("Event not found", 404);
   }
 
-  const { ticketCategoryId, answers } = body;
+  const { ticketCategoryId, answers, quantity = 1 } = body;
   if (!mongoose.isValidObjectId(ticketCategoryId)) {
     throw new AppError("Selected ticket category is invalid", 400);
   }
@@ -141,7 +191,10 @@ async function prepareValidatedPublicRegistration(
       404
     );
   }
-  if (selectedTicket.registeredCount >= selectedTicket.quantity) {
+  if (quantity > 1 && (selectedTicket.price ?? 0) <= 0) {
+    throw new AppError("Multiple seats are available only for paid tickets", 400);
+  }
+  if (selectedTicket.registeredCount + quantity > selectedTicket.quantity) {
     throw new AppError(`"${selectedTicket.name}" tickets are sold out`, 400);
   }
 
@@ -187,6 +240,7 @@ async function prepareValidatedPublicRegistration(
     attendeeName,
     attendeeEmail,
     attendeePhone,
+    quantity,
   };
 }
 
@@ -221,6 +275,48 @@ export async function sendEventRegistrationOtp(
   }
 }
 
+export async function createPublicPaymentOrder(
+  req: Request,
+  res: Response<ApiResponse<{ orderId: string; amount: number; currency: string; keyId: string }>>,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const body = req.body as PublicCreatePaymentOrderInput;
+    const { event, selectedTicket, attendeeEmail, validatedAnswers, quantity } = await prepareValidatedPublicRegistration(req.params.slug, body);
+    if (!Number.isFinite(selectedTicket.price) || selectedTicket.price <= 0) throw new AppError("This ticket does not require payment", 400);
+    if (!env.RAZORPAY_KEY_ID || !env.RAZORPAY_KEY_SECRET || env.RAZORPAY_KEY_ID.includes("your_key")) throw new AppError("Razorpay is not configured. Please contact the event organizer.", 503);
+    const amount = Math.round(selectedTicket.price * quantity * 100);
+    const requestHash = crypto.createHash("sha256").update(`${event._id}:${selectedTicket._id}:${attendeeEmail}:${amount}:${quantity}:${JSON.stringify(validatedAnswers)}`).digest("hex");
+    const existing = await PaymentAttempt.findOne({ idempotencyKey: body.idempotencyKey });
+    if (existing) {
+      if (existing.requestHash !== requestHash) throw new AppError("Payment session does not match this registration", 409);
+      if (!existing.razorpayOrderId) throw new AppError("Payment order is initializing. Retry in a moment.", 409);
+      res.status(200).json({ success: true, data: { orderId: existing.razorpayOrderId, amount: existing.amount, currency: existing.currency, keyId: env.RAZORPAY_KEY_ID } });
+      return;
+    }
+    await verifyOtpCode({ email: attendeeEmail, purpose: "event_registration", scopeKey: event._id.toString(), otp: body.otp, consume: true });
+    try {
+      await PaymentAttempt.create({ idempotencyKey: body.idempotencyKey, requestHash, eventId: event._id, ticketCategoryId: selectedTicket._id, email: attendeeEmail, amount, quantity, currency: "INR", status: "creating" });
+    } catch (error) {
+      if ((error as { code?: number }).code === 11000) throw new AppError("Payment order is initializing. Retry in a moment.", 409);
+      throw error;
+    }
+    const auth = Buffer.from(`${env.RAZORPAY_KEY_ID}:${env.RAZORPAY_KEY_SECRET}`).toString("base64");
+    const response = await fetch("https://api.razorpay.com/v1/orders", {
+      method: "POST",
+      headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ amount, currency: "INR", receipt: body.idempotencyKey.replace(/-/g, "").slice(0, 40), notes: { eventId: event._id.toString(), ticketId: selectedTicket._id.toString(), email: attendeeEmail, quantity: String(quantity) } }),
+    });
+    const order = await response.json() as { id?: string; amount?: number; currency?: string; error?: { description?: string } };
+    if (!response.ok || !order.id || order.amount !== amount || order.currency !== "INR") {
+      await PaymentAttempt.deleteOne({ idempotencyKey: body.idempotencyKey, status: "creating" });
+      throw new AppError(order.error?.description || "Could not create Razorpay order", 502);
+    }
+    await PaymentAttempt.updateOne({ idempotencyKey: body.idempotencyKey, status: "creating" }, { $set: { razorpayOrderId: order.id, status: "created" } });
+    res.status(201).json({ success: true, data: { orderId: order.id, amount, currency: "INR", keyId: env.RAZORPAY_KEY_ID } });
+  } catch (error) { next(error); }
+}
+
 export async function registerForPublicEvent(
   req: Request,
   res: Response<ApiResponse<{ registration: RegistrationConfirmationDto }>>,
@@ -236,23 +332,38 @@ export async function registerForPublicEvent(
       attendeeName,
       attendeeEmail,
       attendeePhone,
+      quantity,
     } = await prepareValidatedPublicRegistration(req.params.slug, body);
 
-    await verifyOtpCode({
-      email: attendeeEmail,
-      purpose: "event_registration",
-      scopeKey: event._id.toString(),
-      otp: body.otp,
-      consume: true,
-    });
+    if ((selectedTicket.price ?? 0) > 0) {
+      const { razorpayOrderId, razorpayPaymentId, razorpaySignature } = body;
+      if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature || !env.RAZORPAY_KEY_SECRET) throw new AppError("Complete payment to register for this ticket", 402);
+      const attempt = await PaymentAttempt.findOne({ razorpayOrderId, eventId: event._id, ticketCategoryId: selectedTicket._id, email: attendeeEmail });
+      if (!attempt || attempt.amount !== Math.round(selectedTicket.price * quantity * 100) || attempt.quantity !== quantity) throw new AppError("Payment order does not match this ticket", 400);
+      const requestHash = crypto.createHash("sha256").update(`${event._id}:${selectedTicket._id}:${attendeeEmail}:${attempt.amount}:${quantity}:${JSON.stringify(validatedAnswers)}`).digest("hex");
+      if (attempt.requestHash !== requestHash) throw new AppError("Payment order does not match registration details", 400);
+      const expected = crypto.createHmac("sha256", env.RAZORPAY_KEY_SECRET).update(`${razorpayOrderId}|${razorpayPaymentId}`).digest("hex");
+      const expectedBuffer = Buffer.from(expected);
+      const receivedBuffer = Buffer.from(razorpaySignature);
+      if (expectedBuffer.length !== receivedBuffer.length || !crypto.timingSafeEqual(expectedBuffer, receivedBuffer)) throw new AppError("Payment signature verification failed", 400);
+      const auth = Buffer.from(`${env.RAZORPAY_KEY_ID}:${env.RAZORPAY_KEY_SECRET}`).toString("base64");
+      const paymentResponse = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}`, { headers: { Authorization: `Basic ${auth}` } });
+      const payment = await paymentResponse.json() as { order_id?: string; amount?: number; currency?: string; status?: string };
+      if (!paymentResponse.ok || payment.order_id !== razorpayOrderId || payment.amount !== attempt.amount || payment.currency !== "INR" || payment.status !== "captured") throw new AppError("Payment has not been captured", 402);
+      if (attempt.status === "paid" && attempt.registrationId) throw new AppError("This payment has already been used for a registration", 409);
+    } else {
+      if (body.razorpayOrderId || body.razorpayPaymentId || body.razorpaySignature) throw new AppError("Unexpected payment details for a free ticket", 400);
+      if (quantity !== 1) throw new AppError("Free registrations are limited to one seat per registration", 400);
+      await verifyOtpCode({ email: attendeeEmail, purpose: "event_registration", scopeKey: event._id.toString(), otp: body.otp, consume: true });
+    }
 
     const claimedTicket = await TicketCategory.findOneAndUpdate(
       {
         _id: selectedTicket._id,
         eventId: event._id,
-        $expr: { $lt: ["$registeredCount", "$quantity"] },
+        $expr: { $lte: [{ $add: ["$registeredCount", quantity] }, "$quantity"] },
       },
-      { $inc: { registeredCount: 1 } },
+      { $inc: { registeredCount: quantity } },
       { new: true }
     );
 
@@ -274,7 +385,7 @@ export async function registerForPublicEvent(
       ]);
       const totalRegistered = totals[0]?.totalRegistered ?? 0;
       if (totalRegistered > event.maxRegistrations) {
-        await releaseClaimedSeat(claimedTicket._id);
+        await releaseClaimedSeat(claimedTicket._id, quantity);
         throw new AppError(
           "This event has reached its maximum registration capacity.",
           400
@@ -294,9 +405,10 @@ export async function registerForPublicEvent(
         name: attendeeName,
         email: attendeeEmail,
         phone: attendeePhone,
+        quantity,
       });
     } catch (error) {
-      await releaseClaimedSeat(claimedTicket._id);
+      await releaseClaimedSeat(claimedTicket._id, quantity);
 
       if (
         typeof error === "object" &&
@@ -319,8 +431,13 @@ export async function registerForPublicEvent(
     const confirmation = buildRegistrationConfirmationDto(
       registration,
       publicEvent,
-      claimedTicket.name
+      claimedTicket.name,
+      quantity
     );
+
+    if ((selectedTicket.price ?? 0) > 0 && body.razorpayOrderId) {
+      await PaymentAttempt.updateOne({ razorpayOrderId: body.razorpayOrderId }, { $set: { status: "paid", registrationId } });
+    }
 
     const [crmResult, emailResult] = await Promise.allSettled([
       (async () => {
@@ -387,7 +504,8 @@ export async function getPublicRegistrationConfirmation(
     const confirmation = buildRegistrationConfirmationDto(
       registration,
       serializePublicEvent(event),
-      ticket?.name || "General Pass"
+      ticket?.name || "General Pass",
+      registration.quantity ?? 1
     );
 
     res.status(200).json({

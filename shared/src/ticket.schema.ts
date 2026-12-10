@@ -6,6 +6,7 @@ export interface TicketCategoryDto {
   eventId: string;
   name: string;
   description: string;
+  price: number;
   quantity: number;
   registeredCount: number;
   remainingSeats: number;
@@ -30,6 +31,7 @@ export const ticketCategoryInputSchema = z.object({
     .int("Quantity must be a whole number")
     .min(1, "Quantity must be at least 1")
     .max(100000, "Quantity cannot exceed 100,000"),
+  price: z.coerce.number().min(0).max(10000000).default(0),
 });
 
 export const updateTicketCategorySchema = ticketCategoryInputSchema.partial();
@@ -118,6 +120,21 @@ export interface PublicEventResponse<TEvent> {
   tickets: TicketCategoryDto[];
   availability: RegistrationAvailability;
 }
+
+export const publicEventSearchQuerySchema = z.object({
+  query: z.string().trim().min(2).max(100),
+});
+
+export interface PublicEventSearchItemDto {
+  slug: string;
+  name: string;
+  category: string;
+  date: string | null;
+  tickets: TicketCategoryDto[];
+  availability: RegistrationAvailability;
+}
+
+export type PublicEventSearchQuery = z.infer<typeof publicEventSearchQuerySchema>;
 
 export function getRegistrationAvailability(
   event: {

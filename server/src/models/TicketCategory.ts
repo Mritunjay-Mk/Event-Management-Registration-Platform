@@ -5,6 +5,7 @@ export interface ITicketCategory extends Document {
   eventId: mongoose.Types.ObjectId;
   name: string;
   description: string;
+  price: number;
   quantity: number;
   registeredCount: number;
   createdAt: Date;
@@ -28,6 +29,7 @@ const ticketCategorySchema = new Schema<ITicketCategory>(
       type: String,
       default: "",
     },
+    price: { type: Number, required: true, default: 0, min: 0, max: 10000000 },
     quantity: {
       type: Number,
       required: true,

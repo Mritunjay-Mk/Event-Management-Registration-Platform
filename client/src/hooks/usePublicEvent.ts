@@ -79,6 +79,12 @@ export function useRegisterForEvent(slug: string) {
   });
 }
 
+export function createPublicPaymentOrder(slug: string, payload: PublicRegisterBodyInput & { idempotencyKey: string }) {
+  return api.post<ApiResponse<{ orderId: string; amount: number; currency: string; keyId: string }>>(
+    `/public/events/${slug}/payment-order`, payload
+  );
+}
+
 export function useRegistrationConfirmation(
   slug?: string,
   registrationId?: string,

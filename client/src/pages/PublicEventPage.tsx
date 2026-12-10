@@ -7,11 +7,29 @@ import { EventLandingPage } from "@/components/landing/EventLandingPage";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+  createPublicPaymentOrder,
   usePublicEvent,
   useRegisterForEvent,
   useSendRegistrationOtp,
 } from "@/hooks/usePublicEvent";
 import { getErrorMessage } from "@/lib/api";
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => { open: () => void };
+  }
+}
+
+async function loadRazorpay(): Promise<void> {
+  if (window.Razorpay) return;
+  await new Promise<void>((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error("Could not load Razorpay checkout"));
+    document.body.appendChild(script);
+  });
+}
 
 function PublicEventSkeleton() {
   return (
@@ -45,10 +63,13 @@ export default function PublicEventPage() {
   );
   const [otpError, setOtpError] = useState<string | null>(null);
   const [cooldownSeconds, setCooldownSeconds] = useState(60);
+  const [checkoutPending, setCheckoutPending] = useState(false);
   const [pendingPayload, setPendingPayload] = useState<{
     ticketCategoryId: string;
+    quantity: number;
     answers: Record<string, unknown>;
     email: string;
+    idempotencyKey: string;
   } | null>(null);
 
   if (isLoading) {
@@ -79,6 +100,7 @@ export default function PublicEventPage() {
 
   const handleRegisterSubmit = async (payload: {
     ticketCategoryId?: string;
+    quantity: number;
     answers: Record<string, unknown>;
   }) => {
     if (!slug || !payload.ticketCategoryId) {
@@ -97,13 +119,16 @@ export default function PublicEventPage() {
     try {
       const issued = await sendOtpMutation.mutateAsync({
         ticketCategoryId: payload.ticketCategoryId,
+        quantity: payload.quantity,
         answers: payload.answers,
       });
       setCooldownSeconds(issued.resendCooldownSeconds);
       setPendingPayload({
         ticketCategoryId: payload.ticketCategoryId,
+        quantity: payload.quantity,
         answers: payload.answers,
         email: issued.email || email,
+        idempotencyKey: crypto.randomUUID(),
       });
       toast.success(`Verification OTP sent to ${issued.email || email}`);
     } catch (error) {
@@ -119,9 +144,59 @@ export default function PublicEventPage() {
   const handleVerifyRegistrationOtp = async (otp: string) => {
     if (!slug || !pendingPayload) return;
     setOtpError(null);
+    setCheckoutPending(true);
     try {
+      const ticket = data.tickets.find((item) => item.id === pendingPayload.ticketCategoryId);
+      if (ticket && ticket.price > 0) {
+        const orderResponse = await createPublicPaymentOrder(slug, {
+          ticketCategoryId: pendingPayload.ticketCategoryId,
+          quantity: pendingPayload.quantity,
+          answers: pendingPayload.answers,
+          otp,
+          idempotencyKey: pendingPayload.idempotencyKey,
+        });
+        const orderData = orderResponse.data;
+        if (!orderData.success || !orderData.data) throw new Error(orderData.error || "Could not start payment");
+        await loadRazorpay();
+        if (!window.Razorpay) throw new Error("Razorpay checkout is unavailable");
+        const { orderId, amount, currency, keyId } = orderData.data;
+        new window.Razorpay({
+          key: keyId,
+          amount,
+          currency,
+          order_id: orderId,
+          name: data.event.name,
+          description: `${ticket.name} ticket`,
+          prefill: { email: pendingPayload.email },
+          handler: async (payment: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) => {
+            setCheckoutPending(false);
+            try {
+              const confirmation = await registerMutation.mutateAsync({
+                ticketCategoryId: pendingPayload.ticketCategoryId,
+                quantity: pendingPayload.quantity,
+                answers: pendingPayload.answers,
+                otp,
+                razorpayOrderId: payment.razorpay_order_id,
+                razorpayPaymentId: payment.razorpay_payment_id,
+                razorpaySignature: payment.razorpay_signature,
+              });
+              toast.success("Payment verified and registration confirmed!");
+              navigate(`/event/${slug}/confirmation/${confirmation.registrationId}`, { state: { confirmation } });
+            } catch (error) {
+              const msg = getErrorMessage(error, "Payment verification failed. Contact the event organizer with your payment ID.");
+              setOtpError(msg);
+              toast.error(msg);
+            }
+          },
+          modal: { ondismiss: () => { setCheckoutPending(false); setOtpError("Payment was not completed. You can retry with the same verification code."); } },
+          theme: { color: "#4f46e5" },
+        }).open();
+        return;
+      }
+
       const confirmation = await registerMutation.mutateAsync({
         ticketCategoryId: pendingPayload.ticketCategoryId,
+        quantity: pendingPayload.quantity,
         answers: pendingPayload.answers,
         otp,
       });
@@ -130,6 +205,7 @@ export default function PublicEventPage() {
         state: { confirmation },
       });
     } catch (error) {
+      setCheckoutPending(false);
       const msg = getErrorMessage(
         error,
         "Could not verify OTP. Please try again."
@@ -145,6 +221,7 @@ export default function PublicEventPage() {
     try {
       const issued = await sendOtpMutation.mutateAsync({
         ticketCategoryId: pendingPayload.ticketCategoryId,
+        quantity: pendingPayload.quantity,
         answers: pendingPayload.answers,
       });
       toast.success(`New verification OTP sent to ${issued.email}`);
@@ -170,10 +247,14 @@ export default function PublicEventPage() {
           <OtpVerificationPanel
             email={pendingPayload.email}
             title="Verify your email to claim ticket"
-            submitLabel="Verify & Complete Registration"
+            submitLabel={
+              (data.tickets.find((ticket) => ticket.id === pendingPayload.ticketCategoryId)?.price ?? 0) > 0
+                ? "Continue to payment"
+                : "Verify & register"
+            }
             backLabel="Edit details"
             initialCooldownSeconds={cooldownSeconds}
-            isSubmitting={registerMutation.isPending}
+            isSubmitting={registerMutation.isPending || checkoutPending}
             isResending={sendOtpMutation.isPending}
             errorMessage={otpError}
             onVerify={handleVerifyRegistrationOtp}

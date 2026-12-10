@@ -34,6 +34,7 @@ export function AddContactModal({ open, onClose }: AddContactModalProps) {
       phone: "",
       status: "lead",
       tags: [],
+      emailMarketingConsent: false,
     },
   });
 
@@ -164,6 +165,11 @@ export function AddContactModal({ open, onClose }: AddContactModalProps) {
               placeholder="e.g. Speaker, Sponsor, Alumni"
             />
           </div>
+
+          <label className="flex items-start gap-2 rounded-lg border bg-slate-50 p-3 text-xs leading-relaxed text-slate-700">
+            <input type="checkbox" className="mt-0.5" {...register("emailMarketingConsent")} />
+            <span>I confirm this contact explicitly agreed to receive event and organization marketing emails. Registration alone does not count as consent.</span>
+          </label>
 
           <div className="flex justify-end gap-2 border-t pt-4">
             <Button

@@ -35,6 +35,7 @@ interface EventLandingPageProps {
   otpStep?: ReactNode;
   onRegisterSubmit?: (payload: {
     ticketCategoryId?: string;
+    quantity: number;
     answers: Record<string, unknown>;
   }) => void | Promise<void>;
 }
@@ -118,7 +119,11 @@ export function EventLandingPage({
       <div className="mb-4 flex items-center justify-between gap-2 border-b pb-3">
         <div className="flex items-center gap-2">
           <Ticket className="h-5 w-5" style={{ color: primaryColor }} />
-          <h2 className="text-lg font-semibold">Register for Free</h2>
+          <h2 className="text-lg font-semibold">
+            {tickets.some((ticket) => (ticket.price ?? 0) > 0)
+              ? "Register for Event"
+              : "Register for Free"}
+          </h2>
         </div>
         {availability.totalSeatsRemaining !== null && (
           <Badge variant="secondary" className="tabular-nums text-xs">
@@ -383,7 +388,7 @@ export function EventLandingPage({
             className="rounded-lg px-4 py-2 text-xs font-semibold text-white shadow-sm transition-opacity hover:opacity-90"
             style={{ backgroundColor: primaryColor }}
           >
-            Register Free
+            Register
           </a>
         </div>
       </header>

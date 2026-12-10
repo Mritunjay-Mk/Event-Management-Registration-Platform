@@ -23,7 +23,6 @@ import {
   type RegistrationConfirmationDto,
 } from "@ems/shared";
 import { QrTicketPass } from "@/components/tickets/QrTicketPass";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useRegistrationConfirmation } from "@/hooks/usePublicEvent";
@@ -136,7 +135,6 @@ export default function RegistrationConfirmationPage() {
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 Registration Confirmed
               </div>
-              <Badge variant="secondary">Free Pass</Badge>
             </div>
 
             <div className="mt-4 flex items-center gap-3.5">
@@ -221,7 +219,7 @@ export default function RegistrationConfirmationPage() {
                   )}
                   <p className="flex items-center gap-2 pt-1 font-medium text-indigo-700">
                     <Ticket className="h-4 w-4" />
-                    {registration.ticketCategoryName}
+                    {registration.ticketCategoryName} · {registration.quantity} {registration.quantity === 1 ? "seat" : "seats"}
                   </p>
                 </div>
               </div>

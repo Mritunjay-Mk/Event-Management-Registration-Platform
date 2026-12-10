@@ -41,6 +41,7 @@ export const createContactSchema = z.object({
     .default(""),
   status: z.enum(CONTACT_STATUSES).optional().default("lead"),
   tags: z.array(contactTagSchema).max(20).optional().default([]),
+  emailMarketingConsent: z.boolean().optional().default(false),
 });
 
 export type CreateContactInput = z.infer<typeof createContactSchema>;
@@ -63,6 +64,7 @@ export const updateContactSchema = z.object({
     .optional(),
   status: z.enum(CONTACT_STATUSES).optional(),
   tags: z.array(contactTagSchema).max(20).optional(),
+  emailMarketingConsent: z.boolean().optional(),
 });
 
 export type UpdateContactInput = z.infer<typeof updateContactSchema>;
@@ -89,6 +91,8 @@ export interface ContactDto {
   email: string;
   phone: string;
   status: ContactStatus;
+  emailMarketingConsent: boolean;
+  emailMarketingConsentAt: string | null;
   tags: string[];
   notes: ContactNoteDto[];
   eventsCount: number;

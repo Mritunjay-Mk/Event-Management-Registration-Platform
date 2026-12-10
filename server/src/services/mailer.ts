@@ -61,6 +61,30 @@ export async function sendEmail({
   return { id: data?.id, mode: "resend" };
 }
 
+export async function sendMarketingEmail({
+  to,
+  subject,
+  body,
+  organizationName,
+  unsubscribeUrl,
+}: {
+  to: string;
+  subject: string;
+  body: string;
+  organizationName: string;
+  unsubscribeUrl: string;
+}): Promise<void> {
+  if (!env.RESEND_API_KEY || !env.CAMPAIGN_EMAIL_FROM) {
+    throw new Error("Campaign email requires RESEND_API_KEY and CAMPAIGN_EMAIL_FROM");
+  }
+  const client = getResendClient();
+  if (!client) throw new Error("Campaign email provider is unavailable");
+  const safeBody = escapeHtml(body).replace(/\r?\n/g, "<br>");
+  const html = `<div style="font-family:Arial,sans-serif;color:#0f172a;line-height:1.6;max-width:640px;margin:auto;padding:24px"><p>${safeBody}</p><hr style="border:0;border-top:1px solid #e2e8f0;margin:28px 0 16px"><p style="font-size:12px;color:#64748b">Sent by ${escapeHtml(organizationName)}. You received this because you opted in to organization updates.</p><p style="font-size:12px"><a href="${escapeHtml(unsubscribeUrl)}" style="color:#4f46e5">Unsubscribe from these emails</a></p></div>`;
+  const { error } = await client.emails.send({ from: env.CAMPAIGN_EMAIL_FROM, to, subject, html });
+  if (error) throw new Error(error.message || "Email delivery failed");
+}
+
 function formatIstEventDate(iso: string | null): string {
   if (!iso) return "Date TBD";
   return new Intl.DateTimeFormat("en-IN", {
@@ -100,7 +124,7 @@ export async function sendRegistrationConfirmationEmail(
       <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin-bottom:20px;">
         <p style="margin:0 0 8px;font-size:12px;color:#64748b;">Registration ID</p>
         <p style="margin:0 0 14px;font-size:18px;font-weight:700;font-family:monospace;color:#0f172a;">${safeRegId}</p>
-        <p style="margin:0 0 6px;font-size:13px;"><strong>Ticket:</strong> ${safeTicket} (Free)</p>
+        <p style="margin:0 0 6px;font-size:13px;"><strong>Ticket:</strong> ${safeTicket} × ${confirmation.quantity}</p>
         <p style="margin:0 0 6px;font-size:13px;"><strong>Date:</strong> ${safeDate}</p>
         <p style="margin:0 0 6px;font-size:13px;"><strong>Time:</strong> ${safeTime}</p>
         <p style="margin:0;font-size:13px;"><strong>Location:</strong> ${locationHtml}</p>

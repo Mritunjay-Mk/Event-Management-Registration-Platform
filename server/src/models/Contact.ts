@@ -16,6 +16,8 @@ export interface IContact extends Document {
   phone: string;
   tags: string[];
   status: ContactStatus;
+  emailMarketingConsent: boolean;
+  emailMarketingConsentAt?: Date | null;
   notes: IContactNote[];
   eventsCount: number;
   lastRegisteredAt?: Date;
@@ -65,6 +67,8 @@ const contactSchema = new Schema<IContact>(
       enum: ["lead", "registered", "attended", "vip", "inactive"],
       default: "registered",
     },
+    emailMarketingConsent: { type: Boolean, default: false, index: true },
+    emailMarketingConsentAt: { type: Date, default: null },
     notes: {
       type: [contactNoteSchema],
       default: [],

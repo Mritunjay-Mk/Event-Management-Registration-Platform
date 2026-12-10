@@ -79,7 +79,7 @@ export function serializePublicEvent(event: IEvent): EventDto {
 
 function createDefaultLandingPage(input: EventBasicDetailsInput) {
   return {
-    template: "classic" as const,
+    template: input.template,
     theme: {
       primaryColor: "#4f46e5",
       fontFamily: "Inter",

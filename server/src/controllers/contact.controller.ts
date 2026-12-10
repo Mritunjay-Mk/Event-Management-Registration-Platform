@@ -57,6 +57,10 @@ function serializeContact(
     email: contact.email,
     phone: contact.phone,
     status: contact.status,
+    emailMarketingConsent: contact.emailMarketingConsent ?? false,
+    emailMarketingConsentAt: contact.emailMarketingConsentAt
+      ? new Date(contact.emailMarketingConsentAt).toISOString()
+      : null,
     tags: contact.tags ?? [],
     notes: sortedNotes,
     eventsCount: contact.eventsCount,
@@ -234,6 +238,8 @@ export async function createContact(
       email: normalizedEmail,
       phone: input.phone.trim(),
       status: input.status ?? "lead",
+      emailMarketingConsent: input.emailMarketingConsent ?? false,
+      emailMarketingConsentAt: input.emailMarketingConsent ? new Date() : null,
       tags: normalizeTags(input.tags ?? []),
       notes: [],
       eventsCount: 0,
@@ -335,6 +341,12 @@ export async function updateContact(
     if (updates.name !== undefined) contact.name = updates.name.trim();
     if (updates.phone !== undefined) contact.phone = updates.phone.trim();
     if (updates.status !== undefined) contact.status = updates.status;
+    if (updates.emailMarketingConsent !== undefined) {
+      contact.emailMarketingConsent = updates.emailMarketingConsent;
+      contact.emailMarketingConsentAt = updates.emailMarketingConsent
+        ? (contact.emailMarketingConsentAt ?? new Date())
+        : null;
+    }
     if (updates.tags !== undefined) contact.tags = normalizeTags(updates.tags);
 
     await contact.save();

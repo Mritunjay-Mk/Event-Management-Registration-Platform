@@ -22,6 +22,7 @@ interface DynamicRegistrationFormProps {
   isSubmitting?: boolean;
   onSubmitValues?: (payload: {
     ticketCategoryId?: string;
+    quantity: number;
     answers: Record<string, unknown>;
   }) => void | Promise<void>;
 }
@@ -34,6 +35,7 @@ function buildDefaultValues(
   if (ticketCategories && ticketCategories.length > 0) {
     const firstAvailable = ticketCategories.find((t) => t.remainingSeats > 0);
     defaults.ticketCategoryId = firstAvailable?.id ?? "";
+    defaults.quantity = 1;
   }
   for (const field of fields) {
     defaults[field.id] = field.type === "checkbox" ? [] : "";
@@ -59,6 +61,7 @@ export function DynamicRegistrationForm({
     if (ticketCategories && ticketCategories.length > 0) {
       return dynamicSchema.extend({
         ticketCategoryId: z.string().min(1, "Please select a ticket category"),
+        quantity: z.coerce.number().int().min(1).max(10),
       });
     }
     return dynamicSchema;
@@ -86,7 +89,7 @@ export function DynamicRegistrationForm({
   }, [defaultValues, reset]);
 
   const handleFormSubmit = async (values: Record<string, unknown>) => {
-    const { ticketCategoryId, ...answers } = values;
+    const { ticketCategoryId, quantity, ...answers } = values;
     if (mode === "preview" && !onSubmitValues) {
       toast.success(
         "Preview mode: all form inputs are valid (no registration submitted)."
@@ -97,6 +100,7 @@ export function DynamicRegistrationForm({
       await onSubmitValues({
         ticketCategoryId:
           typeof ticketCategoryId === "string" ? ticketCategoryId : undefined,
+        quantity: typeof quantity === "number" ? quantity : 1,
         answers,
       });
     }
@@ -135,13 +139,19 @@ export function DynamicRegistrationForm({
                       value={ticket.id}
                       disabled={soldOut}
                       className="mt-1 h-4 w-4 text-primary focus:ring-primary"
-                      {...register("ticketCategoryId")}
+                      {...register("ticketCategoryId", {
+                        onChange: () => {
+                          if (ticket.price <= 0) setValue("quantity", 1);
+                        },
+                      })}
                     />
                     <div>
                       <p className="text-sm font-medium text-slate-900">
                         {ticket.name}{" "}
                         <span className="ml-1 text-xs font-normal text-slate-500">
-                          (Free)
+                          ({(ticket.price ?? 0) === 0
+                            ? "Free"
+                            : `₹${ticket.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`})
                         </span>
                       </p>
                       {ticket.description && (
@@ -169,6 +179,26 @@ export function DynamicRegistrationForm({
           )}
         </div>
       )}
+
+      {ticketCategories?.some((ticket) => ticket.id === watch("ticketCategoryId") && ticket.price > 0) && (() => {
+        const selectedTicket = ticketCategories.find((ticket) => ticket.id === watch("ticketCategoryId"))!;
+        const maxSeats = Math.min(10, selectedTicket.remainingSeats);
+        return (
+          <div className="space-y-1.5">
+            <Label htmlFor="registration-quantity">Number of seats</Label>
+            <select
+              id="registration-quantity"
+              className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"
+              {...register("quantity", { valueAsNumber: true })}
+            >
+              {Array.from({ length: maxSeats }, (_, index) => index + 1).map((count) => (
+                <option key={count} value={count}>{count} {count === 1 ? "seat" : "seats"} · ₹{(selectedTicket.price * count).toLocaleString("en-IN")}</option>
+              ))}
+            </select>
+            <p className="text-xs text-slate-500">Maximum 10 seats per paid registration.</p>
+          </div>
+        );
+      })()}
 
       {sortedFields.map((field) => {
         const fieldError = errors[field.id];

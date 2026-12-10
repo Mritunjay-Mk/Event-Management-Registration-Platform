@@ -4,12 +4,22 @@ import type { EventMode, EventOrganizerDto } from "./event.schema.js";
 
 export const publicSendRegistrationOtpBodySchema = z.object({
   ticketCategoryId: z.string().trim().min(1, "Please select a ticket category"),
+  quantity: z.coerce.number().int().min(1).max(10).default(1),
   answers: z.record(z.unknown()).default({}),
 });
 
 export const publicRegisterBodySchema = publicSendRegistrationOtpBodySchema.extend({
   otp: otpCodeSchema,
+  razorpayOrderId: z.string().optional(),
+  razorpayPaymentId: z.string().optional(),
+  razorpaySignature: z.string().optional(),
 });
+
+export const publicCreatePaymentOrderSchema = publicSendRegistrationOtpBodySchema.extend({
+  otp: otpCodeSchema,
+  idempotencyKey: z.string().uuid(),
+});
+export type PublicCreatePaymentOrderInput = z.infer<typeof publicCreatePaymentOrderSchema>;
 
 export type PublicSendRegistrationOtpBodyInput = z.infer<
   typeof publicSendRegistrationOtpBodySchema
@@ -22,6 +32,7 @@ export interface RegistrationConfirmationDto {
   email: string;
   phone: string;
   ticketCategoryName: string;
+  quantity: number;
   createdAt: string;
   event: {
     id: string;
@@ -53,6 +64,7 @@ export interface EventRegistrationItemDto {
   registrationId: string;
   ticketCategoryId: string;
   ticketCategoryName: string;
+  quantity: number;
   name: string;
   email: string;
   phone: string;

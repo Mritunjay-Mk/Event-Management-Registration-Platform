@@ -3,6 +3,7 @@ import { z } from "zod";
 export * from "./admin.schema.js";
 export * from "./auth.schema.js";
 export * from "./crm.schema.js";
+export * from "./campaign.schema.js";
 export * from "./dashboard.schema.js";
 export * from "./event.schema.js";
 export * from "./form.schema.js";

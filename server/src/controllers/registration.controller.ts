@@ -186,6 +186,7 @@ export async function listEventRegistrations(
         row.ticketCategoryId?._id?.toString() ??
         String(row.ticketCategoryId ?? ""),
       ticketCategoryName: row.ticketCategoryId?.name ?? "General Pass",
+      quantity: row.quantity ?? 1,
       name: row.name,
       email: row.email,
       phone: row.phone,

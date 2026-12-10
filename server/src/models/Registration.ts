@@ -9,6 +9,7 @@ export interface IRegistration extends Document {
   name: string;
   email: string;
   phone: string;
+  quantity: number;
   contactId?: mongoose.Types.ObjectId;
   createdAt: Date;
 }
@@ -52,6 +53,7 @@ const registrationSchema = new Schema<IRegistration>(
       default: "",
       trim: true,
     },
+    quantity: { type: Number, required: true, default: 1, min: 1, max: 10 },
     contactId: {
       type: Schema.Types.ObjectId,
       ref: "Contact",

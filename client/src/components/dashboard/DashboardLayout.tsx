@@ -5,6 +5,7 @@ import {
   CalendarDays,
   LayoutDashboard,
   LogOut,
+  Mail,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -45,6 +46,11 @@ const navItems: NavItem[] = [
     label: "Contacts CRM",
     to: "/dashboard/contacts",
     icon: Users,
+  },
+  {
+    label: "Campaigns",
+    to: "/dashboard/campaigns",
+    icon: Mail,
   },
 ];
 

@@ -16,6 +16,7 @@ const EventDetailPage = lazy(() => import("@/pages/EventDetailPage"));
 const EventWizardPage = lazy(() => import("@/pages/EventWizardPage"));
 const EventPreviewPage = lazy(() => import("@/pages/EventPreviewPage"));
 const ContactsPage = lazy(() => import("@/pages/ContactsPage"));
+const CampaignsPage = lazy(() => import("@/pages/CampaignsPage"));
 const OrganizationProfilePage = lazy(
   () => import("@/pages/OrganizationProfilePage")
 );
@@ -25,12 +26,14 @@ const RegistrationConfirmationPage = lazy(
   () => import("@/pages/RegistrationConfirmationPage")
 );
 const NotFoundPage = lazy(() => import("@/pages/NotFoundPage"));
+const UnsubscribePage = lazy(() => import("@/pages/UnsubscribePage"));
 
 export function AppRoutes() {
   return (
     <Suspense fallback={<PageLoader />}>
       <Routes>
         <Route path="/" element={<HomePage />} />
+        <Route path="/unsubscribe" element={<UnsubscribePage />} />
         <Route path="/event/:slug" element={<PublicEventPage />} />
         <Route
           path="/event/:slug/confirmation/:registrationId"
@@ -59,6 +62,7 @@ export function AppRoutes() {
               element={<EventWizardPage />}
             />
             <Route path="/dashboard/contacts" element={<ContactsPage />} />
+            <Route path="/dashboard/campaigns" element={<CampaignsPage />} />
             <Route
               path="/dashboard/profile"
               element={<OrganizationProfilePage />}

@@ -25,6 +25,11 @@ const envSchema = z.object({
   CLOUDINARY_API_SECRET: z.string().optional().default(""),
   RESEND_API_KEY: z.string().optional().default(""),
   EMAIL_FROM: z.string().default("onboarding@resend.dev"),
+  CAMPAIGN_EMAIL_FROM: z.string().trim().default("").refine((value) => value === "" || z.string().email().safeParse(value).success, "Enter a valid campaign sender address"),
+  RAZORPAY_KEY_ID: z.string().optional().default(""),
+  RAZORPAY_KEY_SECRET: z.string().optional().default(""),
+  NVIDIA_API_KEY: z.string().optional().default(process.env.NVIDIA_API_KEY || process.env.GEMINI_API_KEY || ""),
+  NVIDIA_MODEL: z.string().trim().min(1).default("nvidia/nemotron-3.5-bolt-e4b"),
 });
 
 const parsed = envSchema.safeParse(process.env);

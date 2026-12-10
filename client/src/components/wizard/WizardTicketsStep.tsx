@@ -125,13 +125,14 @@ export function WizardTicketsStep({
       name: ticket.name,
       description: ticket.description,
       quantity: ticket.quantity,
+      price: ticket.price ?? 0,
     });
   };
 
   const onCreateTicket = async (values: TicketCategoryInput) => {
     try {
       await createTicketMutation.mutateAsync(values);
-      resetTicketForm({ name: "", description: "", quantity: 100 });
+      resetTicketForm({ name: "", description: "", quantity: 100, price: 0 });
     } catch {
       // Error toast handled in hook
     }
@@ -200,7 +201,7 @@ export function WizardTicketsStep({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <CardTitle className="text-lg">
-                Step 3 · Free Ticket Categories
+                Step 3 · Tickets & Dates
               </CardTitle>
               <CardDescription>
                 Create one or more free ticket tiers with capacity limits. At least one
@@ -293,6 +294,12 @@ export function WizardTicketsStep({
                           />
                         </div>
 
+                        <div className="space-y-1">
+                          <Label htmlFor={`edit-price-${ticket.id}`}>Price (INR, 0 = Free)</Label>
+                          <Input id={`edit-price-${ticket.id}`} type="number" min={0} max={10000000} step="0.01" {...registerEdit("price")} />
+                          {editErrors.price && <p className="text-xs text-destructive">{editErrors.price.message}</p>}
+                        </div>
+
                         <div className="flex justify-end gap-2">
                           <Button
                             type="button"
@@ -344,7 +351,7 @@ export function WizardTicketsStep({
                             : `${ticket.remainingSeats} left`}
                         </Badge>
                         <Badge variant="secondary" className="text-[11px]">
-                          Free
+                          {(ticket.price ?? 0) === 0 ? "Free" : `₹${ticket.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`}
                         </Badge>
                       </div>
                       {ticket.description && (
@@ -432,6 +439,12 @@ export function WizardTicketsStep({
                     {ticketErrors.quantity.message}
                   </p>
                 )}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="ticket-price">Price (INR, 0 = Free)</Label>
+                <Input id="ticket-price" type="number" min={0} max={10000000} step="0.01" placeholder="0" {...registerTicket("price")} />
+                {ticketErrors.price && <p className="text-xs text-destructive">{ticketErrors.price.message}</p>}
               </div>
 
               <div className="space-y-1.5 sm:col-span-3">

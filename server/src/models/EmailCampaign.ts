@@ -8,6 +8,10 @@ export interface IEmailCampaign extends Document {
   recipientCount: number;
   sentCount: number;
   failedCount: number;
+  status: "draft" | "sending" | "sent" | "partial" | "failed";
+  completedAt?: Date | null;
+  audienceStatus: "all" | "lead" | "registered" | "attended" | "vip" | "inactive";
+  audienceTag: string;
   createdAt: Date;
 }
 
@@ -43,6 +47,15 @@ const emailCampaignSchema = new Schema<IEmailCampaign>(
       default: 0,
       min: 0,
     },
+    status: {
+      type: String,
+      enum: ["draft", "sending", "sent", "partial", "failed"],
+      default: "draft",
+      required: true,
+    },
+    completedAt: { type: Date, default: null },
+    audienceStatus: { type: String, enum: ["all", "lead", "registered", "attended", "vip", "inactive"], default: "all" },
+    audienceTag: { type: String, trim: true, default: "" },
     createdAt: {
       type: Date,
       default: Date.now,

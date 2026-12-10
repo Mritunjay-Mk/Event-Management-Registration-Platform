@@ -156,6 +156,7 @@ export const eventBasicDetailsBaseSchema = z.object({
     .trim()
     .min(2, "Select or enter an event category")
     .max(60),
+  template: z.enum(["classic", "modern"]).optional().default("classic"),
   date: z
     .string()
     .trim()

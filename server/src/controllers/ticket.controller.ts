@@ -22,6 +22,7 @@ export function serializeTicket(ticket: ITicketCategory): TicketCategoryDto {
     eventId: ticket.eventId.toString(),
     name: ticket.name,
     description: ticket.description,
+    price: ticket.price ?? 0,
     quantity: ticket.quantity,
     registeredCount: ticket.registeredCount,
     remainingSeats: Math.max(0, ticket.quantity - ticket.registeredCount),
@@ -71,6 +72,7 @@ export async function createTicket(
       eventId: event._id,
       name: input.name,
       description: input.description ?? "",
+      price: input.price ?? 0,
       quantity: input.quantity,
       registeredCount: 0,
     });
@@ -120,6 +122,7 @@ export async function updateTicket(
 
     if (updates.name !== undefined) ticket.name = updates.name;
     if (updates.description !== undefined) ticket.description = updates.description;
+    if (updates.price !== undefined) ticket.price = updates.price;
     if (updates.quantity !== undefined) ticket.quantity = updates.quantity;
 
     await ticket.save();

@@ -4,6 +4,7 @@ import { ToastContainer } from "react-toastify";
 import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import { queryClient } from "@/lib/queryClient";
 import { AppRoutes } from "@/routes/AppRoutes";
+import { ChatbotWidget } from "@/components/chatbot/ChatbotWidget";
 
 export default function App() {
   return (
@@ -12,6 +13,7 @@ export default function App() {
         <ErrorBoundary>
           <AppRoutes />
         </ErrorBoundary>
+        <ChatbotWidget />
         <ToastContainer
           position="top-right"
           autoClose={3500}

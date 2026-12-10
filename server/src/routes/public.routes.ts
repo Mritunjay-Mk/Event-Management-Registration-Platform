@@ -2,13 +2,19 @@ import { Router } from "express";
 import {
   publicRegisterBodySchema,
   publicSendRegistrationOtpBodySchema,
+  publicCreatePaymentOrderSchema,
+  publicEventSearchQuerySchema,
+  campaignUnsubscribeSchema,
 } from "@ems/shared";
 import {
   getPublicEventBySlug,
+  searchPublicEvents,
+  createPublicPaymentOrder,
   getPublicRegistrationConfirmation,
   registerForPublicEvent,
   sendEventRegistrationOtp,
 } from "../controllers/public.controller.js";
+import { unsubscribeFromCampaign } from "../controllers/campaign.controller.js";
 import {
   otpSendRateLimiter,
   otpVerifyRateLimiter,
@@ -19,7 +25,22 @@ import { validate } from "../middleware/validate.js";
 
 const router = Router();
 
+router.post("/campaigns/unsubscribe", publicReadRateLimiter, validate(campaignUnsubscribeSchema), unsubscribeFromCampaign);
+
+router.get(
+  "/events/search",
+  publicReadRateLimiter,
+  validate(publicEventSearchQuerySchema, "query"),
+  searchPublicEvents
+);
 router.get("/events/:slug", publicReadRateLimiter, getPublicEventBySlug);
+router.post(
+  "/events/:slug/payment-order",
+  registerRateLimiter,
+  otpVerifyRateLimiter,
+  validate(publicCreatePaymentOrderSchema),
+  createPublicPaymentOrder
+);
 router.post(
   "/events/:slug/send-otp",
   registerRateLimiter,

@@ -57,6 +57,7 @@ export function ContactDetailDrawer({
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [status, setStatus] = useState<ContactStatus>("registered");
+  const [emailMarketingConsent, setEmailMarketingConsent] = useState(false);
   const [newTag, setNewTag] = useState("");
   const [noteText, setNoteText] = useState("");
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -69,6 +70,7 @@ export function ContactDetailDrawer({
     setName(contact.name);
     setPhone(contact.phone);
     setStatus(contact.status);
+    setEmailMarketingConsent(contact.emailMarketingConsent);
   }, [contact]);
 
   useEffect(() => {
@@ -91,7 +93,7 @@ export function ContactDetailDrawer({
     if (!contact) return;
     updateMutation.mutate({
       id: contact.id,
-      values: { name, phone, status },
+      values: { name, phone, status, emailMarketingConsent },
     });
   };
 
@@ -269,6 +271,11 @@ export function ContactDetailDrawer({
                       />
                     </div>
                   </div>
+
+                  <label className="flex items-start gap-2 rounded-lg border bg-white p-3 text-xs leading-relaxed text-slate-700">
+                    <input type="checkbox" className="mt-0.5" checked={emailMarketingConsent} onChange={(event) => setEmailMarketingConsent(event.target.checked)} />
+                    <span>Explicitly opted in to marketing emails. Do not enable based on event registration alone.</span>
+                  </label>
 
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="space-y-1">

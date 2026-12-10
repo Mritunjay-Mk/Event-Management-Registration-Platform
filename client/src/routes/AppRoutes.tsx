@@ -17,6 +17,7 @@ const EventWizardPage = lazy(() => import("@/pages/EventWizardPage"));
 const EventPreviewPage = lazy(() => import("@/pages/EventPreviewPage"));
 const ContactsPage = lazy(() => import("@/pages/ContactsPage"));
 const CampaignsPage = lazy(() => import("@/pages/CampaignsPage"));
+const ChatbotLearningPage = lazy(() => import("@/pages/ChatbotLearningPage"));
 const OrganizationProfilePage = lazy(
   () => import("@/pages/OrganizationProfilePage")
 );
@@ -63,6 +64,7 @@ export function AppRoutes() {
             />
             <Route path="/dashboard/contacts" element={<ContactsPage />} />
             <Route path="/dashboard/campaigns" element={<CampaignsPage />} />
+            <Route path="/dashboard/chatbot-learning" element={<ChatbotLearningPage />} />
             <Route
               path="/dashboard/profile"
               element={<OrganizationProfilePage />}

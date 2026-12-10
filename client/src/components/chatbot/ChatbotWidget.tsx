@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, Bot, ChevronDown, Mic, MicOff, X, Check } from "lucide-react";
-import { Link } from "react-router-dom";
+import { ArrowUp, Bot, BookPlus, ChevronDown, Mic, MicOff, Volume2, VolumeX, X, Check } from "lucide-react";
+import { Link, useLocation } from "react-router-dom";
 import { buildDynamicRegistrationSchema, type ApiResponse, type CampaignDto, type CampaignsListResponse, type EventDto, type EventListItemDto, type EventsListResponse, type OtpIssuedResponse, type PublicEventResponse, type PublicEventSearchItemDto, type RegistrationConfirmationDto, type TicketCategoryDto } from "@ems/shared";
 import { DASHBOARD_STATS_KEY } from "@/hooks/useDashboard";
 import { api, getErrorMessage } from "@/lib/api";
@@ -10,6 +10,7 @@ import chatbotLogo from "./chatbotlogo.png";
 
 type ChatMessage = { id: string; role: "user" | "assistant"; text: string; error?: boolean };
 const welcome: ChatMessage = { id: "welcome", role: "assistant", text: "Hey there\nHow can I help you today?" };
+type ChatbotLearningDraft = { question: string; answer: string; pagePath: string };
 
 type EventDraft = {
   name: string;
@@ -47,6 +48,8 @@ type TicketTierWizard = {
   quantity: string;
   price: string;
 };
+type EventUpdateField = "name" | "description" | "category" | "date" | "startTime" | "endTime" | "mode" | "venue";
+type PendingEventUpdate = { events: EventListItemDto[]; field: EventUpdateField; value: string; requestText: string };
 const wizardQuestions: Record<EventWizardField, { title: string; hint: string; placeholder: string }> = {
   name: { title: "What is the event name?", hint: "Step 1 · Basic details", placeholder: "e.g. Jaipur Tech Meetup" },
   description: { title: "How would you describe the event?", hint: "Step 2 · About your event", placeholder: "Add a short description (at least 10 characters)" },
@@ -84,6 +87,28 @@ function isDirectDeleteRequest(text: string): boolean {
   return /^\s*(?:(?:(?:please\s+)?(?:delete|remove|erase))\b|(?:(?:can|could)\s+you\s+|i\s+(?:want|need)\s+to\s+)(?:delete|remove|erase)\b)/i.test(text);
 }
 
+function getDirectEventUpdate(text: string): { field: EventUpdateField; value: string } | null {
+  if (!/\b(?:change|update|rename|edit|badal|kar\s+do|kr\s+do)\b/i.test(text)) return null;
+  if (/\b(?:how do i|how can i|why should i|what does it mean|can i|should i|where do i|do not|don't|cancel)\b/i.test(text)) return null;
+  const fieldPatterns: Array<[EventUpdateField, RegExp]> = [
+    ["name", /\b(?:name|naam)\b/i],
+    ["category", /\b(?:category|genre|type)\b/i],
+    ["description", /\b(?:description|details|about)\b/i],
+    ["date", /\b(?:date|tarikh)\b/i],
+    ["startTime", /\bstart\s*time\b/i],
+    ["endTime", /\bend\s*time\b/i],
+    ["venue", /\b(?:venue|location|place)\b/i],
+    ["mode", /\b(?:mode|format)\b/i],
+  ];
+  const matchingField = fieldPatterns.find(([, pattern]) => pattern.test(text));
+  if (!matchingField) return null;
+  const targetByPreposition = text.match(/\b(?:to|as)\s+(.+?)(?:\s+(?:please|now))?[.!?]*$/i)?.[1];
+  const targetByHinglish = text.match(/\b(?:name|naam|category|description|venue|location)\s+(.+?)\s+(?:karna|krna)\s+(?:hai|h|he)\b/i)?.[1];
+  const value = (targetByPreposition || targetByHinglish || "").trim().replace(/[.!?]+$/, "").trim();
+  if (value.length < 2 || value.length > 500) return null;
+  return { field: matchingField[0], value };
+}
+
 function isCampaignSendRequest(text: string): boolean {
   return /\b(?:campaign|newsletter)\b/i.test(text)
     && /\b(?:send|email|bhej(?:o|na)?|chalao)\b/i.test(text)
@@ -99,6 +124,38 @@ function getLocalizedInventoryText(text: string, english: string, hinglish: stri
   if (/[\u0900-\u097f]/u.test(text)) return hindi;
   if (/\b(?:kitne|kitni|kitna|hai|hain|bache|bachi|mere|meri|mein|ke|ki|ka)\b/i.test(text)) return hinglish;
   return english;
+}
+
+function getAutomaticPageContext(pathname: string, organizationId: string): string {
+  const pageRoot = document.querySelector("main") ?? document.body;
+  const pageLabels = Array.from(pageRoot.querySelectorAll("h1, h2, h3, label, button, [role='tab'], summary"))
+    .map((element) => element.getAttribute("aria-label") || element.textContent || "")
+    .map((label) => label.replace(/\s+/g, " ").trim())
+    .filter((label) => label.length > 1 && label.length < 140)
+    .filter((label) => !/^(open|close) chatbot$/i.test(label));
+  const formFields = Array.from(pageRoot.querySelectorAll("input:not([type='hidden']), textarea, select"))
+    .map((element) => {
+      const field = element as HTMLInputElement;
+      if (field.type === "password") return "";
+      const fieldLabel = Array.from(field.labels ?? []).map((label) => label.textContent?.trim() ?? "").filter(Boolean).join(" ");
+      const fieldName = fieldLabel || field.getAttribute("aria-label") || field.getAttribute("placeholder") || field.name;
+      return fieldName ? `${fieldName} (${field.tagName.toLowerCase() === "select" ? "select" : field.type || field.tagName.toLowerCase()})` : "";
+    })
+    .filter((label) => label.length > 1 && label.length < 100);
+  const currentPage = {
+    path: pathname,
+    title: document.title.slice(0, 120),
+    labels: [...new Set([...pageLabels, ...formFields])].slice(0, 45).join(" · ").slice(0, 1100),
+  };
+  const storageKey = `eventcraft:chatbot-pages:${organizationId}`;
+  try {
+    const storedPages = JSON.parse(sessionStorage.getItem(storageKey) || "[]") as Array<typeof currentPage>;
+    const pages = [...storedPages.filter((page) => page.path !== pathname), currentPage].slice(-10);
+    sessionStorage.setItem(storageKey, JSON.stringify(pages));
+    return JSON.stringify(pages).slice(0, 9000);
+  } catch {
+    return JSON.stringify([currentPage]);
+  }
 }
 
 declare global {
@@ -134,20 +191,38 @@ async function loadRazorpay(): Promise<void> {
 }
 
 function MessageText({ text }: { text: string }) {
-  const parts = text.split(/(\/(?:event\/[a-z0-9-]+(?:\/confirmation\/[a-z0-9-]+)?|dashboard(?:\/events(?:\/(?:new|[a-f0-9]+(?:\/(?:wizard|preview))?)?)?|\/(?:contacts|campaigns|profile))?|login))/gi);
-  return <>{parts.map((part, index) => /^\/(?:event\/[a-z0-9-]+(?:\/confirmation\/[a-z0-9-]+)?|dashboard(?:\/events(?:\/(?:new|[a-f0-9]+(?:\/(?:wizard|preview))?)?)?|\/(?:contacts|campaigns|profile))?|login)$/i.test(part)
-    ? <Link key={`${part}-${index}`} to={part} className="font-semibold text-indigo-700 underline">{part.includes("/confirmation/") ? "View booking confirmation" : part.startsWith("/event/") ? "Open event registration" : part === "/login" ? "Sign in" : part.includes("/contacts") ? "Open contacts" : part.includes("/campaigns") ? "Open email campaigns" : part.includes("/profile") ? "Open organization profile" : part.startsWith("/dashboard/events") ? "Open event management" : "Open dashboard"}</Link>
+  const parts = text.split(/(\/(?:event\/[a-z0-9-]+(?:\/confirmation\/[a-z0-9-]+)?|dashboard(?:\/events(?:\/(?:new|[a-f0-9]+(?:\/(?:wizard|preview))?)?)?|\/(?:contacts|campaigns|chatbot-learning|profile))?|login))/gi);
+  return <>{parts.map((part, index) => /^\/(?:event\/[a-z0-9-]+(?:\/confirmation\/[a-z0-9-]+)?|dashboard(?:\/events(?:\/(?:new|[a-f0-9]+(?:\/(?:wizard|preview))?)?)?|\/(?:contacts|campaigns|chatbot-learning|profile))?|login)$/i.test(part)
+    ? <Link key={`${part}-${index}`} to={part} className="font-semibold text-indigo-700 underline">{part.includes("/confirmation/") ? "View booking confirmation" : part.startsWith("/event/") ? "Open event registration" : part === "/login" ? "Sign in" : part.includes("/chatbot-learning") ? "Open chatbot learning" : part.includes("/contacts") ? "Open contacts" : part.includes("/campaigns") ? "Open email campaigns" : part.includes("/profile") ? "Open organization profile" : part.startsWith("/dashboard/events") ? "Open event management" : "Open dashboard"}</Link>
     : <span key={index}>{part}</span>)}</>;
+}
+
+function HoverTooltip({ text, children }: { text: string; children: ReactNode }) {
+  return (
+    <span className="group/tooltip relative inline-flex">
+      {children}
+      <span role="tooltip" className="pointer-events-none invisible absolute bottom-full left-1/2 z-[100] mb-2 -translate-x-1/2 translate-y-1 rounded-md bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium leading-4 text-white opacity-0 shadow-lg shadow-slate-900/15 transition duration-150 group-hover/tooltip:visible group-hover/tooltip:translate-y-0 group-hover/tooltip:opacity-100 group-focus-within/tooltip:visible group-focus-within/tooltip:translate-y-0 group-focus-within/tooltip:opacity-100">
+        {text}
+        <span aria-hidden="true" className="absolute left-1/2 top-full h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rotate-45 bg-slate-900" />
+      </span>
+    </span>
+  );
 }
 
 export function ChatbotWidget() {
   const user = useAuthStore((state) => state.user);
   const queryClient = useQueryClient();
+  const location = useLocation();
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([welcome]);
   const [message, setMessage] = useState("");
   const [isRecording, setIsRecording] = useState(false);
   const [speechNotice, setSpeechNotice] = useState("");
+  const [voiceSendCountdown, setVoiceSendCountdown] = useState(0);
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
+  const [learningDraft, setLearningDraft] = useState<ChatbotLearningDraft | null>(null);
+  const [learningError, setLearningError] = useState("");
+  const [pageContext, setPageContext] = useState("");
   const [loading, setLoading] = useState(false);
   const [eventDraft, setEventDraft] = useState<EventDraft | null>(null);
   const [wizardStep, setWizardStep] = useState(0);
@@ -162,12 +237,18 @@ export function ChatbotWidget() {
   const [deleteOptions, setDeleteOptions] = useState<EventListItemDto[] | null>(null);
   const [pendingDeletion, setPendingDeletion] = useState<EventListItemDto | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [pendingEventUpdate, setPendingEventUpdate] = useState<PendingEventUpdate | null>(null);
+  const [eventUpdateError, setEventUpdateError] = useState<string | null>(null);
   const [campaignOptions, setCampaignOptions] = useState<CampaignDto[] | null>(null);
   const [pendingCampaignSend, setPendingCampaignSend] = useState<CampaignDto | null>(null);
   const [campaignSendError, setCampaignSendError] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const speechRecognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const voiceAutoSendTimeoutRef = useRef<number | null>(null);
+  const voiceCountdownIntervalRef = useRef<number | null>(null);
+  const voiceAutoSpeakNextRef = useRef(false);
+  const autoVoiceSubmitRef = useRef(false);
   const canSend = useMemo(() => Boolean(message.trim()) && !loading, [message, loading]);
   const currentWizardFields = eventDraft ? getWizardFields(eventDraft) : [];
   const currentWizardField = eventDraft && !wizardReview ? currentWizardFields[wizardStep] : undefined;
@@ -188,8 +269,21 @@ export function ChatbotWidget() {
   const bookingProgress = booking ? Math.min(100, Math.round((bookingCompleted / bookingStepTotal) * 100)) : 0;
 
   useEffect(() => {
+    const capturePage = () => setPageContext(getAutomaticPageContext(location.pathname, user?.id ?? "guest"));
+    const timer = window.setTimeout(capturePage, 200);
+    return () => window.clearTimeout(timer);
+  }, [location.pathname, user?.id]);
+
+  useEffect(() => {
     bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: "smooth" });
   }, [messages, loading, open, booking, bookingError]);
+
+  useEffect(() => {
+    const lastMessage = messages[messages.length - 1];
+    if (!lastMessage || lastMessage.role !== "assistant" || !voiceAutoSpeakNextRef.current) return;
+    voiceAutoSpeakNextRef.current = false;
+    speakAnswer(lastMessage.text, lastMessage.id);
+  }, [messages]);
 
   useEffect(() => {
     if (bookingCooldown <= 0) return;
@@ -201,6 +295,13 @@ export function ChatbotWidget() {
     if (open || !speechRecognitionRef.current) return;
     speechRecognitionRef.current.stop();
   }, [open]);
+
+  useEffect(() => () => {
+    if (voiceAutoSendTimeoutRef.current !== null) window.clearTimeout(voiceAutoSendTimeoutRef.current);
+    if (voiceCountdownIntervalRef.current !== null) window.clearInterval(voiceCountdownIntervalRef.current);
+    speechRecognitionRef.current?.stop();
+    window.speechSynthesis?.cancel();
+  }, []);
 
   const finishBooking = (confirmation: RegistrationConfirmationDto, slug: string) => {
     setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: `You're registered for ${confirmation.event.name} (${confirmation.ticketCategoryName}${confirmation.quantity > 1 ? ` × ${confirmation.quantity}` : ""}). Confirmation: /event/${slug}/confirmation/${confirmation.registrationId}` }]);
@@ -609,6 +710,65 @@ export function ChatbotWidget() {
     }
   };
 
+  const findEventToUpdate = async (requestText: string, update: { field: EventUpdateField; value: string }) => {
+    if (!user) {
+      setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Please sign in to your organization account before changing an event: /login" }]);
+      return;
+    }
+    setLoading(true);
+    setEventUpdateError(null);
+    try {
+      const { data } = await api.get<ApiResponse<EventsListResponse>>("/events", { params: { page: 1, limit: 100, status: "all" } });
+      if (!data.success || !data.data) throw new Error(data.error || "Could not load your events.");
+      const requestWords = new Set(requestText.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []);
+      const scoredEvents = data.data.events.map((eventItem) => {
+        const eventWords = eventItem.name.toLowerCase().match(/[a-z0-9]{3,}/g) ?? [];
+        return { event: eventItem, score: eventWords.filter((word) => requestWords.has(word)).length };
+      }).filter((item) => item.score > 0).sort((first, second) => second.score - first.score);
+      if (!scoredEvents.length) {
+        setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "I couldn’t match that to one of your events. Please include the event’s current name." }]);
+        return;
+      }
+      const topScore = scoredEvents[0]!.score;
+      const matchingEvents = scoredEvents.filter((item) => item.score === topScore).map((item) => item.event);
+      if (matchingEvents.length > 1) {
+        setPendingEventUpdate({ events: matchingEvents, ...update, requestText });
+        setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: `I found multiple matching events. Choose which event should have its ${update.field === "name" ? "name" : update.field} changed to “${update.value}”.` }]);
+        return;
+      }
+      await applyEventUpdate(matchingEvents[0]!, update.field, update.value, requestText);
+    } catch (error) {
+      setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", error: true, text: getErrorMessage(error, "Could not find your event. Please try again.") }]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const applyEventUpdate = async (eventToUpdate: EventListItemDto, field: EventUpdateField, value: string, requestText: string) => {
+    setLoading(true);
+    setEventUpdateError(null);
+    try {
+      const { data } = await api.patch<ApiResponse<{ event: EventDto }>>(`/events/${eventToUpdate.id}`, { [field]: value });
+      if (!data.success || !data.data?.event) throw new Error(data.error || "Could not update the event.");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["events"] }),
+        queryClient.invalidateQueries({ queryKey: ["event", eventToUpdate.id] }),
+        queryClient.invalidateQueries({ queryKey: ["eventPreview", eventToUpdate.id] }),
+        queryClient.invalidateQueries({ queryKey: DASHBOARD_STATS_KEY }),
+      ]);
+      setPendingEventUpdate(null);
+      const fieldLabel = field === "startTime" ? "start time" : field === "endTime" ? "end time" : field;
+      const reply = getLocalizedInventoryText(requestText, `Updated “${data.data.event.name}”: ${fieldLabel} is now “${value}”.`, `“${data.data.event.name}” update ho gaya: ${fieldLabel} ab “${value}” hai.`, `“${data.data.event.name}” अपडेट हो गया: ${fieldLabel} अब “${value}” है।`);
+      setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: reply }]);
+    } catch (error) {
+      const updateError = getErrorMessage(error, "Could not update the event. Check the value and try again.");
+      setEventUpdateError(updateError);
+      if (!pendingEventUpdate) setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", error: true, text: updateError }]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const findCampaignsToSend = async () => {
     if (!user) {
       setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Sign in to your organization account to manage email campaigns. Guests can still discover events and book tickets: /login" }]);
@@ -735,6 +895,51 @@ export function ChatbotWidget() {
     setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Okay, the campaign was not sent." }]);
   };
 
+  const speakAnswer = (answerText: string, messageId: string) => {
+    if (!("speechSynthesis" in window) || !("SpeechSynthesisUtterance" in window)) {
+      setSpeechNotice("Spoken answers are not supported in this browser.");
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(answerText.replace(/\/(?:dashboard|event)\S*/g, ""));
+    const language = /[\u0900-\u097f]/u.test(answerText) || /\b(?:hai|hain|aap|ke|ki|mein|kya|kaise)\b/i.test(answerText) ? "hi-IN" : navigator.language || "en-IN";
+    const availableVoices = window.speechSynthesis.getVoices();
+    const languageVoices = availableVoices.filter((voice) => voice.lang.toLowerCase().startsWith(language.slice(0, 2).toLowerCase()));
+    const naturalVoice = languageVoices.find((voice) => /natural|neural|google|microsoft/i.test(voice.name)) || languageVoices[0];
+    if (naturalVoice) utterance.voice = naturalVoice;
+    utterance.lang = language;
+    utterance.rate = 0.96;
+    utterance.pitch = 1;
+    utterance.onend = () => setSpeakingMessageId(null);
+    utterance.onerror = () => setSpeakingMessageId(null);
+    setSpeakingMessageId(messageId);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const startLearningFromMessage = (messageIndex: number, answerText: string) => {
+    const questionMessage = messages.slice(0, messageIndex).reverse().find((item) => item.role === "user");
+    if (!questionMessage) return;
+    setLearningDraft({ question: questionMessage.text, answer: answerText, pagePath: location.pathname });
+    setLearningError("");
+  };
+
+  const saveLearningNote = async () => {
+    if (!learningDraft) return;
+    setLoading(true);
+    setLearningError("");
+    try {
+      const { data } = await api.post<ApiResponse<{ entry: { question: string } }>>("/chatbot/knowledge", learningDraft);
+      if (!data.success || !data.data?.entry) throw new Error(data.error || "Could not save this learning note.");
+      await queryClient.invalidateQueries({ queryKey: ["chatbot-knowledge"] });
+      setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Saved for your organization. I’ll use this approved answer when a similar question comes up." }]);
+      setLearningDraft(null);
+    } catch (error) {
+      setLearningError(getErrorMessage(error, "Could not save this learning note."));
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (!inputRef.current) return;
     inputRef.current.style.height = "47px";
@@ -743,6 +948,14 @@ export function ChatbotWidget() {
 
   const sendMessage = async (event: FormEvent) => {
     event.preventDefault();
+    const shouldSpeakThisReply = autoVoiceSubmitRef.current;
+    autoVoiceSubmitRef.current = false;
+    if (!shouldSpeakThisReply) voiceAutoSpeakNextRef.current = false;
+    if (voiceAutoSendTimeoutRef.current !== null) window.clearTimeout(voiceAutoSendTimeoutRef.current);
+    if (voiceCountdownIntervalRef.current !== null) window.clearInterval(voiceCountdownIntervalRef.current);
+    voiceAutoSendTimeoutRef.current = null;
+    voiceCountdownIntervalRef.current = null;
+    setVoiceSendCountdown(0);
     const text = message.trim();
     if (!text || loading) return;
     const userMessage: ChatMessage = { id: crypto.randomUUID(), role: "user", text };
@@ -774,6 +987,21 @@ export function ChatbotWidget() {
       setPendingDeletion(null);
       setDeleteOptions(null);
       await findEventsForDeletion(text);
+      return;
+    }
+
+    const requestedEventUpdate = getDirectEventUpdate(text);
+    if (requestedEventUpdate) {
+      setBooking(null);
+      setTicketTierWizard(null);
+      setEventDraft(null);
+      setWizardReview(false);
+      setPublishOptions(null);
+      setDeleteOptions(null);
+      setPendingDeletion(null);
+      setCampaignOptions(null);
+      setPendingCampaignSend(null);
+      await findEventToUpdate(text, requestedEventUpdate);
       return;
     }
 
@@ -862,8 +1090,11 @@ export function ChatbotWidget() {
 
     setLoading(true);
     try {
+      const currentPageContext = getAutomaticPageContext(location.pathname, user?.id ?? "guest");
+      setPageContext(currentPageContext);
       const { data } = await api.post<ApiResponse<{ response: string }>>("/chatbot/chat", {
         message: text,
+        pageContext: currentPageContext || pageContext,
         history: conversation.filter((item) => item.id !== "welcome").slice(-12).map(({ role, text: content }) => ({ role, text: content })),
       });
       if (!data.success || !data.data?.response) throw new Error(data.error || "Could not get a response");
@@ -927,7 +1158,23 @@ export function ChatbotWidget() {
         .map((result) => result[0].transcript.trim())
         .filter(Boolean)
         .join(" ");
-      if (spokenText) setMessage((currentMessage) => [currentMessage.trim(), spokenText].filter(Boolean).join(" "));
+      if (spokenText) {
+        setMessage((currentMessage) => [currentMessage.trim(), spokenText].filter(Boolean).join(" "));
+        setSpeechNotice("I’ll send this after 2 seconds of silence. Tap the microphone to stop or type to edit first.");
+        if (voiceAutoSendTimeoutRef.current !== null) window.clearTimeout(voiceAutoSendTimeoutRef.current);
+        if (voiceCountdownIntervalRef.current !== null) window.clearInterval(voiceCountdownIntervalRef.current);
+        setVoiceSendCountdown(2);
+        voiceCountdownIntervalRef.current = window.setInterval(() => setVoiceSendCountdown((seconds) => Math.max(0, seconds - 1)), 1000);
+        voiceAutoSendTimeoutRef.current = window.setTimeout(() => {
+          voiceAutoSendTimeoutRef.current = null;
+          if (voiceCountdownIntervalRef.current !== null) window.clearInterval(voiceCountdownIntervalRef.current);
+          voiceCountdownIntervalRef.current = null;
+          setVoiceSendCountdown(0);
+          voiceAutoSpeakNextRef.current = true;
+          autoVoiceSubmitRef.current = true;
+          inputRef.current?.form?.requestSubmit();
+        }, 2000);
+      }
     };
     recognition.onerror = (event) => {
       const notice = event.error === "not-allowed" || event.error === "service-not-allowed"
@@ -966,18 +1213,29 @@ export function ChatbotWidget() {
         </header>
 
         <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-4 py-6 sm:px-5" aria-live="polite">
-          {messages.map((item) => item.role === "user" ? (
+          {messages.map((item, messageIndex) => item.role === "user" ? (
             <div key={item.id} className="flex flex-col items-end gap-2">
               <p className="max-w-[75%] whitespace-pre-wrap rounded-[13px] rounded-br-[3px] bg-indigo-700 px-4 py-3 text-[0.95rem] leading-6 text-white">{item.text}</p>
             </div>
           ) : (
             <div key={item.id} className="flex items-end gap-3">
               <span className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-full bg-indigo-700"><img src={chatbotLogo} alt="" className="h-full w-full object-cover" /></span>
-              <div className={`max-w-[75%] whitespace-pre-wrap rounded-[13px] rounded-bl-[3px] px-4 py-3 text-[0.95rem] leading-6 ${item.error ? "bg-rose-50 text-rose-600" : "bg-indigo-50 text-slate-900"}`}>
-                <MessageText text={item.text} />
+              <div className="max-w-[85%]">
+                <div className={`whitespace-pre-wrap rounded-[13px] rounded-bl-[3px] px-4 py-3 text-[0.95rem] leading-6 ${item.error ? "bg-rose-50 text-rose-600" : "bg-indigo-50 text-slate-900"}`}>
+                  <MessageText text={item.text} />
+                </div>
+                <div className="mt-1 flex items-center gap-1 pl-1">
+                  <HoverTooltip text={speakingMessageId === item.id ? "Stop speaking" : "Read this answer aloud"}>
+                    <button type="button" onClick={() => { if (speakingMessageId === item.id) { window.speechSynthesis.cancel(); setSpeakingMessageId(null); } else speakAnswer(item.text, item.id); }} className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-slate-500 hover:bg-indigo-50 hover:text-indigo-700" aria-label={speakingMessageId === item.id ? "Stop speaking this answer" : "Speak this answer"}>
+                      {speakingMessageId === item.id ? <VolumeX size={14} /> : <Volume2 size={14} />}{speakingMessageId === item.id ? "Stop" : "Speak"}
+                    </button>
+                  </HoverTooltip>
+                  {user && item.id !== welcome.id && !item.error && <HoverTooltip text="Save a reviewed answer for your organization"><button type="button" onClick={() => startLearningFromMessage(messageIndex, item.text)} className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-slate-500 hover:bg-indigo-50 hover:text-indigo-700" aria-label="Teach EventCraft from this conversation"><BookPlus size={14} />Teach</button></HoverTooltip>}
+                </div>
               </div>
             </div>
           ))}
+          {learningDraft && <div className="ml-12 w-[calc(100%-3rem)] max-w-[360px] rounded-2xl border border-indigo-200 bg-white p-4 shadow-sm"><div className="mb-3"><p className="font-semibold text-slate-900">Teach EventCraft from this conversation</p><p className="mt-1 text-xs leading-5 text-slate-500">Review the answer before saving. This note is private to your organization.</p></div><label className="mb-1 block text-xs font-medium text-slate-600">Question</label><textarea value={learningDraft.question} onChange={(event) => setLearningDraft({ ...learningDraft, question: event.target.value })} maxLength={240} rows={2} className="mb-3 w-full resize-y rounded-lg border border-slate-200 p-2.5 text-sm outline-none focus:border-indigo-500" /><label className="mb-1 block text-xs font-medium text-slate-600">Approved answer</label><textarea value={learningDraft.answer} onChange={(event) => setLearningDraft({ ...learningDraft, answer: event.target.value })} maxLength={3000} rows={4} className="w-full resize-y rounded-lg border border-slate-200 p-2.5 text-sm outline-none focus:border-indigo-500" />{learningError && <p className="mt-2 text-xs text-rose-600">{learningError}</p>}<div className="mt-3 flex gap-2"><button type="button" disabled={loading || learningDraft.question.trim().length < 3 || learningDraft.answer.trim().length < 3} onClick={() => void saveLearningNote()} className="rounded-lg bg-indigo-700 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-800 disabled:opacity-50">Save learning</button><button type="button" disabled={loading} onClick={() => setLearningDraft(null)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600">Cancel</button></div></div>}
           {eventDraft && currentWizardField && (
             <div className="flex items-end gap-3">
               <span className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-full bg-indigo-700"><img src={chatbotLogo} alt="" className="h-full w-full object-cover" /></span>
@@ -1033,6 +1291,7 @@ export function ChatbotWidget() {
           )}
           {ticketTierWizard && <div className="ml-12 w-[calc(100%-3rem)] max-w-[360px] rounded-2xl border border-indigo-100 bg-white p-4 shadow-sm"><div className="mb-3 rounded-xl bg-indigo-50 px-3 py-2.5 text-sm leading-5 text-slate-800"><span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-indigo-600">Ticket category · Step {ticketTierWizard.step + 1} of 3</span>{ticketTierWizard.step === 0 ? `What should the ticket category be called for “${ticketTierWizard.event.name}”?` : ticketTierWizard.step === 1 ? `How many “${ticketTierWizard.name}” tickets should be available?` : `What is the price in rupees for “${ticketTierWizard.name}”? Enter 0 for a free ticket.`}{ticketTierWizard.step === 2 && <span className="mt-1 block text-xs text-slate-600">Capacity: {ticketTierWizard.quantity} seats</span>}</div>{ticketTierError && <p className="mb-2 rounded-lg bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700">{ticketTierError}</p>}</div>}
           {deleteOptions && deleteOptions.length > 0 && <div className="ml-12 w-[calc(100%-3rem)] max-w-[360px] rounded-2xl border border-indigo-100 bg-white p-4 shadow-sm"><p className="mb-3 text-sm font-semibold text-slate-800">Choose the event by name</p><div className="space-y-2">{deleteOptions.map((eventToDelete) => <button key={eventToDelete.id} type="button" disabled={loading} onClick={() => { setPendingDeletion(eventToDelete); setDeleteOptions(null); setDeleteError(null); }} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-left hover:border-indigo-400 hover:bg-indigo-50 disabled:opacity-60"><span className="block text-sm font-semibold text-slate-900">{eventToDelete.name}</span><span className="mt-0.5 block text-xs text-slate-500">{eventToDelete.category}{eventToDelete.date ? ` · ${new Date(eventToDelete.date).toLocaleDateString()}` : ""} · {eventToDelete.status}</span></button>)}</div><button type="button" onClick={cancelDeletion} className="mt-3 text-xs font-medium text-slate-500 hover:text-slate-800">Cancel</button></div>}
+          {pendingEventUpdate && <div className="ml-12 w-[calc(100%-3rem)] max-w-[360px] rounded-2xl border border-indigo-100 bg-white p-4 shadow-sm"><p className="mb-3 text-sm font-semibold text-slate-800">Choose the event to update</p><p className="mb-3 text-xs text-slate-500">Change {pendingEventUpdate.field} to “{pendingEventUpdate.value}”</p><div className="space-y-2">{pendingEventUpdate.events.map((eventToUpdate) => <button key={eventToUpdate.id} type="button" disabled={loading} onClick={() => void applyEventUpdate(eventToUpdate, pendingEventUpdate.field, pendingEventUpdate.value, pendingEventUpdate.requestText)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-left hover:border-indigo-400 hover:bg-indigo-50 disabled:opacity-60"><span className="block text-sm font-semibold text-slate-900">{eventToUpdate.name}</span><span className="mt-0.5 block text-xs text-slate-500">{eventToUpdate.category}{eventToUpdate.date ? ` · ${new Date(eventToUpdate.date).toLocaleDateString()}` : ""}</span></button>)}</div>{eventUpdateError && <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700">{eventUpdateError}</p>}<button type="button" disabled={loading} onClick={() => setPendingEventUpdate(null)} className="mt-3 text-xs font-medium text-slate-500 hover:text-slate-800">Cancel</button></div>}
           {pendingDeletion && <div className="ml-12 w-[calc(100%-3rem)] max-w-[360px] rounded-2xl border border-rose-200 bg-white p-4 shadow-sm"><p className="text-sm font-semibold leading-5 text-slate-900">Are you sure you want to delete “{pendingDeletion.name}”?</p><p className="mt-2 text-xs leading-5 text-slate-600">This permanently removes the event, its ticket categories, and registration records. This cannot be undone.</p>{deleteError && <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700">{deleteError}</p>}<div className="mt-4 flex gap-2"><button type="button" disabled={loading} onClick={() => void deleteSelectedEvent(pendingDeletion)} className="rounded-lg bg-rose-600 px-3 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-60">{loading ? "Deleting…" : "Yes, delete it"}</button><button type="button" disabled={loading} onClick={cancelDeletion} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">No, keep it</button></div></div>}
           {campaignOptions && campaignOptions.length > 0 && <div className="ml-12 w-[calc(100%-3rem)] max-w-[360px] rounded-2xl border border-indigo-100 bg-white p-4 shadow-sm"><p className="mb-3 text-sm font-semibold text-slate-800">Choose a campaign to review</p><div className="space-y-2">{campaignOptions.map((campaign) => <button key={campaign.id} type="button" disabled={loading} onClick={() => chooseCampaignToSend(campaign)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-left hover:border-indigo-400 hover:bg-indigo-50 disabled:opacity-60"><span className="block text-sm font-semibold text-slate-900">{campaign.subject}</span><span className="mt-1 block text-xs text-slate-500">Audience: {campaign.audienceStatus}{campaign.audienceTag ? ` · ${campaign.audienceTag}` : ""}</span></button>)}</div><button type="button" onClick={cancelCampaignSend} className="mt-3 text-xs font-medium text-slate-500 hover:text-slate-800">Cancel</button></div>}
           {pendingCampaignSend && <div className="ml-12 w-[calc(100%-3rem)] max-w-[360px] rounded-2xl border border-amber-200 bg-white p-4 shadow-sm"><p className="text-sm font-semibold text-slate-900">Send “{pendingCampaignSend.subject}”?</p><div className="mt-3 max-h-28 overflow-y-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-700">{pendingCampaignSend.body}</div><p className="mt-3 text-xs leading-5 text-slate-600">Audience: {pendingCampaignSend.audienceStatus}{pendingCampaignSend.audienceTag ? ` · ${pendingCampaignSend.audienceTag}` : ""}. This will email eligible contacts who opted in; sent emails cannot be recalled.</p>{campaignSendError && <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700">{campaignSendError}</p>}<div className="mt-4 flex flex-wrap gap-2"><button type="button" disabled={loading} onClick={() => void sendSelectedCampaign(pendingCampaignSend)} className="rounded-lg bg-indigo-700 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-800 disabled:opacity-60">{loading ? "Sending…" : "Yes, send campaign"}</button><button type="button" disabled={loading} onClick={cancelCampaignSend} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">No, keep as draft</button></div></div>}
@@ -1048,14 +1307,16 @@ export function ChatbotWidget() {
           )}
           {booking && <div className="mb-3 px-1" aria-label={`Booking progress: ${bookingProgress}%`}><div className="mb-1.5 flex items-center justify-between text-xs font-medium text-slate-500"><span>Booking progress</span><span>{bookingCompleted} of {bookingStepTotal} · {bookingProgress}%</span></div><div className="h-1.5 overflow-hidden rounded-full bg-indigo-100"><div className="h-full rounded-full bg-indigo-600 transition-all duration-300" style={{ width: `${bookingProgress}%` }} /></div></div>}
           {ticketTierWizard && <div className="mb-3 px-1" aria-label={`Ticket form progress: ${Math.round((ticketTierWizard.step / 3) * 100)}%`}><div className="mb-1.5 flex items-center justify-between text-xs font-medium text-slate-500"><span>Ticket category progress</span><span>{ticketTierWizard.step} of 3 · {Math.round((ticketTierWizard.step / 3) * 100)}%</span></div><div className="h-1.5 overflow-hidden rounded-full bg-indigo-100"><div className="h-full rounded-full bg-indigo-600 transition-all duration-300" style={{ width: `${Math.round((ticketTierWizard.step / 3) * 100)}%` }} /></div></div>}
-          {!wizardReview && !publishOptions && !deleteOptions && !pendingDeletion && !campaignOptions && !pendingCampaignSend && (!booking || ["event", "quantity", "attendee", "otp"].includes(booking.stage)) && <form onSubmit={sendMessage} className="relative flex items-end rounded-[32px] bg-white shadow-sm outline outline-1 outline-indigo-200 focus-within:outline-2 focus-within:outline-indigo-700">
-              <textarea ref={inputRef} value={message} onChange={(event) => setMessage((booking?.stage === "otp" ? event.target.value.replace(/\D/g, "").slice(0, 6) : event.target.value))} onKeyDown={onInputKeyDown} required rows={1} maxLength={booking?.stage === "otp" ? 6 : 2000} placeholder={ticketTierWizard ? ["Ticket category name", "Number of seats", "Price in INR"][ticketTierWizard.step] : booking?.stage === "otp" ? "6-digit code" : booking?.stage === "quantity" ? "Number of tickets" : currentBookingField ? currentBookingField.placeholder || `Enter ${currentBookingField.label}` : currentWizardField ? wizardQuestions[currentWizardField].placeholder : "Message..."} className="max-h-[180px] min-h-[47px] flex-1 resize-none rounded-[inherit] border-0 bg-transparent py-3.5 pl-4 text-[0.95rem] outline-none placeholder:text-slate-400" aria-label={ticketTierWizard ? "Ticket category detail" : currentBookingField?.label || (currentWizardField ? wizardQuestions[currentWizardField].title : "Message to EventCraft assistant")} />
+          {!wizardReview && !publishOptions && !deleteOptions && !pendingDeletion && !pendingEventUpdate && !campaignOptions && !pendingCampaignSend && (!booking || ["event", "quantity", "attendee", "otp"].includes(booking.stage)) && <form onSubmit={sendMessage} className="relative flex min-w-0 items-end rounded-[24px] border border-indigo-200 bg-white shadow-sm transition focus-within:border-indigo-600 focus-within:ring-2 focus-within:ring-indigo-100">
+              <textarea ref={inputRef} value={message} onChange={(event) => { setMessage((booking?.stage === "otp" ? event.target.value.replace(/\D/g, "").slice(0, 6) : event.target.value)); if (voiceAutoSendTimeoutRef.current !== null) { window.clearTimeout(voiceAutoSendTimeoutRef.current); voiceAutoSendTimeoutRef.current = null; if (voiceCountdownIntervalRef.current !== null) window.clearInterval(voiceCountdownIntervalRef.current); voiceCountdownIntervalRef.current = null; setVoiceSendCountdown(0); voiceAutoSpeakNextRef.current = false; autoVoiceSubmitRef.current = false; setSpeechNotice("Message edited. Press send when you’re ready."); } }} onKeyDown={onInputKeyDown} required rows={1} maxLength={booking?.stage === "otp" ? 6 : 2000} placeholder={ticketTierWizard ? ["Ticket category name", "Number of seats", "Price in INR"][ticketTierWizard.step] : booking?.stage === "otp" ? "6-digit code" : booking?.stage === "quantity" ? "Number of tickets" : currentBookingField ? currentBookingField.placeholder || `Enter ${currentBookingField.label}` : currentWizardField ? wizardQuestions[currentWizardField].placeholder : "Ask EventCraft…"} className="max-h-[180px] min-h-[48px] min-w-0 flex-1 resize-none rounded-[inherit] border-0 bg-transparent px-4 py-3 text-[0.95rem] leading-6 outline-none placeholder:text-slate-400" aria-label={ticketTierWizard ? "Ticket category detail" : currentBookingField?.label || (currentWizardField ? wizardQuestions[currentWizardField].title : "Message to EventCraft assistant")} />
               <div className="flex h-[47px] items-center gap-1 pr-2">
-                <button type="button" onClick={toggleVoiceInput} disabled={loading} className={`grid h-9 w-9 place-items-center rounded-full transition ${isRecording ? "animate-pulse bg-rose-50 text-rose-600" : "text-indigo-500 hover:bg-indigo-50"} disabled:opacity-50`} aria-label={isRecording ? "Stop voice input" : "Start voice input"} title={isRecording ? "Listening… tap to stop" : "Speak your message"}>{isRecording ? <MicOff size={19} /> : <Mic size={19} />}</button>
+                <HoverTooltip text={isRecording ? "Stop listening" : "Speak your message"}>
+                  <button type="button" onClick={toggleVoiceInput} disabled={loading} className={`grid h-9 w-9 place-items-center rounded-full transition ${isRecording ? "animate-pulse bg-rose-50 text-rose-600" : "text-indigo-500 hover:bg-indigo-50"} disabled:opacity-50`} aria-label={isRecording ? "Stop voice input" : "Start voice input"}>{isRecording ? <MicOff size={19} /> : <Mic size={19} />}</button>
+                </HoverTooltip>
                 {canSend && <button type="submit" className="grid h-9 w-9 place-items-center rounded-full bg-indigo-700 text-white hover:bg-indigo-800" aria-label={eventDraft ? "Save and continue" : "Send message"}><ArrowUp size={19} /></button>}
               </div>
             </form>}
-          {speechNotice && <p role="status" className="mt-2 px-2 text-xs text-rose-600">{speechNotice}</p>}
+          {(voiceSendCountdown > 0 || speechNotice) && <p role="status" className={`mt-2 px-2 text-xs ${voiceSendCountdown > 0 || speechNotice.startsWith("Message edited") || speechNotice.startsWith("I’ll send") ? "text-indigo-600" : "text-rose-600"}`}>{voiceSendCountdown > 0 ? `Sending your question in ${voiceSendCountdown}…` : speechNotice}</p>}
         </footer>
       </section>
       <button type="button" onClick={() => setOpen((value) => !value)} className={`grid h-14 w-14 place-items-center overflow-hidden rounded-full bg-indigo-700 text-white shadow-lg transition hover:bg-indigo-800 ${open ? "rotate-90" : ""}`} aria-label={open ? "Close chatbot" : "Open chatbot"}>

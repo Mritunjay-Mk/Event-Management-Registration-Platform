@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import {
   Building2,
+  BrainCircuit,
   Calendar,
   CalendarDays,
   LayoutDashboard,
@@ -51,6 +52,11 @@ const navItems: NavItem[] = [
     label: "Campaigns",
     to: "/dashboard/campaigns",
     icon: Mail,
+  },
+  {
+    label: "Chatbot Learning",
+    to: "/dashboard/chatbot-learning",
+    icon: BrainCircuit,
   },
 ];
 

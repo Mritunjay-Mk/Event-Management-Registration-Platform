@@ -1,8 +1,12 @@
 import {
   ArrowRight,
   BarChart3,
+  BrainCircuit,
   CalendarDays,
+  CreditCard,
   Layers,
+  Mail,
+  MessageCircle,
   Palette,
   QrCode,
   ShieldCheck,
@@ -55,6 +59,30 @@ const PLATFORM_CAPABILITIES = [
     description:
       "Automatically sync attendees across events with pipeline statuses, custom tags, organizer notes, and event history.",
     icon: Users,
+  },
+  {
+    title: "Secure Paid Registration",
+    description:
+      "Set INR ticket prices, accept Razorpay payments, verify payment signatures on the server, and protect bookings from duplicate charges.",
+    icon: CreditCard,
+  },
+  {
+    title: "Consent-Based Email Campaigns",
+    description:
+      "Prepare campaign drafts, send only to opted-in contacts, and include unsubscribe controls in every marketing email.",
+    icon: Mail,
+  },
+  {
+    title: "EventCraft AI Assistant",
+    description:
+      "Help guests find and book tickets, and help organizers manage their own events with English, Hindi, Hinglish, and voice input.",
+    icon: MessageCircle,
+  },
+  {
+    title: "Organization-Taught Answers",
+    description:
+      "Review answers from conversations and save useful guidance for your organization. New pages are picked up when you visit them.",
+    icon: BrainCircuit,
   },
 ] as const;
 
@@ -114,9 +142,9 @@ export default function HomePage() {
             one workspace.
           </h1>
           <p className="mx-auto max-w-2xl text-base leading-relaxed text-slate-600">
-            Create customizable public event sites, enforce concurrency-safe
-            free ticket caps, issue scannable QR passes, and track every attendee
-            across events.
+            Create customizable event sites, manage free and paid tickets,
+            verify Razorpay payments, issue scannable QR passes, and grow your
+            attendee community with built-in CRM, campaigns, and AI assistance.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
             <Button asChild size="lg">

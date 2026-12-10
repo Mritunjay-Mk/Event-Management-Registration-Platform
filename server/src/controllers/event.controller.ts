@@ -24,8 +24,8 @@ import { escapeRegex } from "../utils/regex.js";
 
 export function serializeEvent(event: IEvent): EventDto {
   return {
-    id: event._id.toString(),
-    orgId: event.orgId.toString(),
+    id: event._id?.toString?.() ?? "",
+    orgId: event.orgId ? event.orgId.toString() : "",
     name: event.name,
     slug: event.slug,
     description: event.description,
@@ -67,8 +67,8 @@ export function serializeEvent(event: IEvent): EventDto {
       sections: event.landingPage?.sections ?? [],
     },
     formFields: event.formFields ?? [],
-    createdAt: event.createdAt.toISOString(),
-    updatedAt: event.updatedAt.toISOString(),
+    createdAt: event.createdAt ? new Date(event.createdAt).toISOString() : new Date().toISOString(),
+    updatedAt: event.updatedAt ? new Date(event.updatedAt).toISOString() : new Date().toISOString(),
   };
 }
 

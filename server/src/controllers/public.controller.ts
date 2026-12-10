@@ -119,32 +119,43 @@ export async function searchPublicEvents(
 ): Promise<void> {
   try {
     const query = String(req.query.query ?? "").trim().slice(0, 100);
-    if (query.length < 2) {
+    if (query.length === 1) {
       throw new AppError("Enter at least 2 characters to search events.", 400);
     }
-    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const matchingEvents = await Event.find({
-      status: "published",
-      $or: [
+
+    const filter: Record<string, unknown> = { status: "published" };
+    if (query.length >= 2) {
+      const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      filter.$or = [
         { name: { $regex: escaped, $options: "i" } },
         { category: { $regex: escaped, $options: "i" } },
         { description: { $regex: escaped, $options: "i" } },
-      ],
-    })
+      ];
+    }
+
+    const matchingEvents = await Event.find(filter)
       .select("name slug category date status registrationsClosed registrationStart registrationEnd maxRegistrations")
       .sort({ date: 1 })
-      .limit(5);
+      .limit(8);
     const searchResults = await Promise.all(
       matchingEvents.map(async (event) => {
         const ticketCategories = await TicketCategory.find({ eventId: event._id }).sort({ createdAt: 1 });
-        const publicEvent = serializePublicEvent(event);
         return {
           slug: event.slug,
           name: event.name,
           category: event.category,
           date: event.date ? new Date(event.date).toISOString() : null,
           tickets: ticketCategories.map(serializeTicket),
-          availability: getRegistrationAvailability(publicEvent, ticketCategories),
+          availability: getRegistrationAvailability(
+            {
+              status: event.status,
+              registrationsClosed: event.registrationsClosed,
+              registrationStart: event.registrationStart ? new Date(event.registrationStart).toISOString() : null,
+              registrationEnd: event.registrationEnd ? new Date(event.registrationEnd).toISOString() : null,
+              maxRegistrations: event.maxRegistrations ?? null,
+            },
+            ticketCategories
+          ),
         };
       })
     );

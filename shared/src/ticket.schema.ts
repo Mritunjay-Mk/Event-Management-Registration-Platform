@@ -122,7 +122,7 @@ export interface PublicEventResponse<TEvent> {
 }
 
 export const publicEventSearchQuerySchema = z.object({
-  query: z.string().trim().min(2).max(100),
+  query: z.string().trim().max(100).optional().default(""),
 });
 
 export interface PublicEventSearchItemDto {

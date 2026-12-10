@@ -27,7 +27,7 @@ type EventDraft = {
   contactInfo: string;
 };
 type EventWizardField = "name" | "description" | "category" | "template" | "date" | "startTime" | "endTime" | "mode" | "venue" | "onlineLink";
-type BookingStage = "event" | "eventChoice" | "ticket" | "quantity" | "attendee" | "otp" | "payment";
+type BookingStage = "event" | "eventChoice" | "ticket" | "quantity" | "attendee" | "review" | "otp" | "payment";
 type BookingWizard = {
   stage: BookingStage;
   query: string;
@@ -37,6 +37,7 @@ type BookingWizard = {
   quantity: number;
   answers: Record<string, unknown>;
   fieldIndex: number;
+  editingFieldFromReview?: boolean;
   email?: string;
   otp?: string;
   idempotencyKey?: string;
@@ -117,14 +118,64 @@ function isEventCreationCancellation(text: string): boolean {
   return expressesNegation && mentionsCreation;
 }
 
-function isTicketBookingRequest(text: string): boolean {
-  if (/\b(?:organi[sz]ations?|orgs?|site[- ]?manager|admin)\b/i.test(text)) return false;
-  if (/\b(?:who|kon|kaun|how many|kitne|kitna|kitni|count|total|create|delete|update|list|show|dikhao|batao|dekho|view|check|detail|details)\b/i.test(text) && !/\b(?:book|buy|purchase|reserve)\b/i.test(text)) {
+function isTicketBookingRequest(text: string, latestAssistantMessage = ""): boolean {
+  const cleanedText = text.trim();
+  if (!cleanedText) return false;
+  if (/\b(?:organi[sz]ations?|orgs?|site[- ]?manager|admin|signup|sign\s+up|account)\b/i.test(cleanedText)) return false;
+  if (isEventCreationRequest(cleanedText)) return false;
+
+  const hasExplicitBookingPhrase =
+    /\b(?:i\s+(?:want|wnat|wanna|need|would\s+like)\s+(?:to\s+)?(?:register|registration|registation|regester|book|reserve|buy)|(?:register|book)\s+(?:now|me|for|on|a\s+ticket|tickets?|seat|seats?|pass|karna|krna|karo)|(?:registration|registation|regester)\s+(?:for|on|karna|krna|karo)|(?:book|buy|purchase|reserve)\s+(?:a\s+|an\s+|the\s+)?(?:ticket|tickets|seat|seats|pass))\b/i.test(cleanedText);
+
+  if (
+    /\b(?:who|kon|kaun|how many|kitne|kitna|kitni|count|total|create|delete|update|list|show|dikhao|batao|dekho|view|check|detail|details|registered)\b/i.test(cleanedText) &&
+    !hasExplicitBookingPhrase &&
+    !/\b(?:book|buy|purchase|reserve)\b/i.test(cleanedText)
+  ) {
     return false;
   }
-  const mentionsTicket = /\b(?:ticket|tickets|seat|seats|pass|event)\b/i.test(text);
-  const requestsAction = /\b(?:book|register|reserve|buy|chahiye|lena|lelo|kharid|karna|krna|book\s+kar|register\s+kar)\b/i.test(text);
-  return mentionsTicket && requestsAction;
+
+  if (hasExplicitBookingPhrase) return true;
+
+  const mentionsTicket = /\b(?:ticket|tickets|seat|seats|pass|passes|event)\b/i.test(cleanedText);
+  const requestsAction = /\b(?:book|register|registra?tion|registation|regester|reserve|buy|chahiye|lena|lelo|kharid|karna|krna|karo)\b/i.test(cleanedText);
+  if (mentionsTicket && requestsAction) return true;
+
+  const assistantOfferedRegistration =
+    /\/event\/[a-z0-9-]+|\b(?:register|book(?:ing)?|public registration link|which event would you like)\b/i.test(latestAssistantMessage);
+  return assistantOfferedRegistration && isAffirmativeReply(cleanedText);
+}
+
+function extractEventSlugsFromText(text: string): string[] {
+  const matches = [...text.matchAll(/\/event\/([a-z0-9-]+)/gi)];
+  return Array.from(new Set(matches.map((match) => match[1]!.toLowerCase())));
+}
+
+function extractBookingEventQuery(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/gi, " ")
+    .replace(
+      /\b(?:i|im|want|wnat|wanna|would|like|need|to|yes|yeah|yep|ok|okay|haan|han|sure|please|me|my|a|an|the|this|that|it|ye|yeh|is|us|some|any|for|on|in|at|of|ka|ki|ke|ko|mein|se|register|registered|registration|registation|regester|book|booking|reserve|buy|purchase|ticket|tickets|seat|seats|pass|passes|event|events|now|today|as|guest|mujhe|mujh|bhi|karna|krna|karo|kardo|krdo|chahiye|lena|lelo|hai|hain|ho|vip|regular|general|free|paid)\b/gi,
+      " "
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function formatBookingAnswerForDisplay(value: unknown): string {
+  if (Array.isArray(value)) {
+    return value.length ? value.join(", ") : "Skipped";
+  }
+  const text = String(value ?? "").trim();
+  return text || "Skipped";
+}
+
+function formatBookingAnswerForInput(value: unknown): string {
+  if (Array.isArray(value)) {
+    return value.join(", ");
+  }
+  return typeof value === "string" || typeof value === "number" ? String(value) : "";
 }
 
 function isAddTicketCategoryRequest(text: string): boolean {
@@ -432,14 +483,15 @@ export function ChatbotWidget() {
   const bookingPaid = Boolean(booking?.selectedTicket && booking.selectedTicket.price > 0);
   const bookingHasQuantity = bookingPaid;
   const bookingStepTotal = booking?.selectedEvent
-    ? 2 + (bookingHasQuantity ? 1 : 0) + bookingFields.length + 1 + (bookingPaid ? 1 : 0)
+    ? 2 + (bookingHasQuantity ? 1 : 0) + bookingFields.length + 2 + (bookingPaid ? 1 : 0)
     : 3;
-  const bookingCompleted = !booking ? 0 : booking.stage === "event" ? 0
-    : booking.stage === "eventChoice" || booking.stage === "ticket" ? 1
+  const bookingCompleted = !booking ? 0 : booking.stage === "event" || booking.stage === "eventChoice" ? 0
+    : booking.stage === "ticket" ? 1
       : booking.stage === "quantity" ? 2
         : booking.stage === "attendee" ? 2 + (bookingHasQuantity ? 1 : 0) + booking.fieldIndex
-          : booking.stage === "otp" ? 2 + (bookingHasQuantity ? 1 : 0) + bookingFields.length
-            : bookingStepTotal - 1;
+          : booking.stage === "review" ? 2 + (bookingHasQuantity ? 1 : 0) + bookingFields.length
+            : booking.stage === "otp" ? 2 + (bookingHasQuantity ? 1 : 0) + bookingFields.length + 1
+              : bookingStepTotal - 1;
   const bookingProgress = booking ? Math.min(100, Math.round((bookingCompleted / bookingStepTotal) * 100)) : 0;
   const currentVoiceTaskPrompt = eventDraft
     ? wizardReview
@@ -458,7 +510,7 @@ export function ChatbotWidget() {
           : booking.stage === "eventChoice" ? booking.results.length ? getLocalizedVoiceText(voiceLanguageRef.current, `Which event do you mean? ${booking.results.map((result) => result.name).join(", ")}. Say the event name.`, `Kaunsa event? ${booking.results.map((result) => result.name).join(", ")}. Event ka naam boliye.`, `कौन-सा इवेंट? ${booking.results.map((result) => result.name).join(", ")}। इवेंट का नाम बताइए।`) : getLocalizedVoiceText(voiceLanguageRef.current, "I couldn’t find that event. Say a different event name or category.", "Ye event nahi mila. Koi doosra event name ya category boliye.", "यह इवेंट नहीं मिला। कोई दूसरा नाम या श्रेणी बताइए।")
             : booking.stage === "ticket" ? getLocalizedVoiceText(voiceLanguageRef.current, `Which ticket would you like for ${booking.selectedEvent?.event.name}? ${booking.selectedEvent?.tickets.map((ticket) => `${ticket.name}, ${ticket.price > 0 ? `${ticket.price} rupees` : "free"}`).join("; ")}.`, `${booking.selectedEvent?.event.name} ke liye kaunsa ticket chahiye? ${booking.selectedEvent?.tickets.map((ticket) => `${ticket.name}, ${ticket.price > 0 ? `${ticket.price} rupaye` : "free"}`).join("; ")}.`, `${booking.selectedEvent?.event.name} के लिए कौन-सा टिकट चाहिए? ${booking.selectedEvent?.tickets.map((ticket) => `${ticket.name}, ${ticket.price > 0 ? `${ticket.price} रुपये` : "मुफ़्त"}`).join("; ")}।`)
               : booking.stage === "quantity" ? getLocalizedVoiceText(voiceLanguageRef.current, `How many ${booking.selectedTicket?.name} tickets would you like? Up to ten are allowed.`, `${booking.selectedTicket?.name} ke kitne tickets chahiye? Zyada se zyada das le sakte hain.`, `${booking.selectedTicket?.name} के कितने टिकट चाहिए? अधिकतम दस ले सकते हैं।`)
-                : booking.stage === "attendee" && currentBookingField ? getLocalizedVoiceText(voiceLanguageRef.current, `${currentBookingField.label}${currentBookingField.required ? " is required" : ", or say skip"}.`, `${currentBookingField.label} boliye${currentBookingField.required ? ", ye zaroori hai" : ", ya skip boliye"}.`, `${currentBookingField.label} बताइए${currentBookingField.required ? ", यह ज़रूरी है" : ", या स्किप कहें"}।`) : booking.stage === "otp" ? getLocalizedVoiceText(voiceLanguageRef.current, `Say the six digit verification code sent to ${booking.email}.`, `${booking.email} par bheja gaya six digit code boliye.`, `${booking.email} पर भेजा गया छह अंकों का कोड बताइए।`) : ""
+                : booking.stage === "attendee" && currentBookingField ? getLocalizedVoiceText(voiceLanguageRef.current, `${currentBookingField.label}${currentBookingField.required ? " is required" : ", or say skip"}.`, `${currentBookingField.label} boliye${currentBookingField.required ? ", ye zaroori hai" : ", ya skip boliye"}.`, `${currentBookingField.label} बताइए${currentBookingField.required ? ", यह ज़रूरी है" : ", या स्किप कहें"}।`) : booking.stage === "review" ? getLocalizedVoiceText(voiceLanguageRef.current, `Review your registration details for ${booking.selectedEvent?.event.name}. Say submit to send the verification code, or edit to change your details.`, `${booking.selectedEvent?.event.name} ki details review karein. OTP bhejne ke liye submit boliye ya change karne ke liye edit boliye.`, `${booking.selectedEvent?.event.name} का विवरण जांचें। आगे बढ़ने के लिए सबमिट कहें या बदलने के लिए एडिट कहें।`) : booking.stage === "otp" ? getLocalizedVoiceText(voiceLanguageRef.current, `Say the six digit verification code sent to ${booking.email}.`, `${booking.email} par bheja gaya six digit code boliye.`, `${booking.email} पर भेजा गया छह अंकों का कोड बताइए।`) : ""
         : pendingDeletion ? `Are you sure you want to delete ${pendingDeletion.name}? Say yes to delete, or no to keep it.`
           : pendingCampaignSend ? `Ready to send the campaign ${pendingCampaignSend.subject}. Say yes to send, or no to keep it as a draft.`
             : campaignOptions?.length ? `Which campaign should I prepare? ${campaignOptions.map((campaign) => campaign.subject).join(", ")}. Say its subject.`
@@ -466,7 +518,7 @@ export function ChatbotWidget() {
                   : publishOptions?.length ? publishError?.toLowerCase().includes("at least one ticket category") ? `“${publishOptions[0]!.name}” needs a ticket category before it can be published. Say “add ticket category” to continue.` : `Which event should I publish? ${publishOptions.map((eventItem) => eventItem.name).join(", ")}. Say the event name.`
                   : deleteOptions?.length ? `Which event should I delete? ${deleteOptions.map((eventItem) => eventItem.name).join(", ")}. Say the event name.`
                     : "";
-  const canShowComposer = (!wizardReview && !publishOptions && !deleteOptions && !pendingDeletion && !pendingEventUpdate && !campaignOptions && !pendingCampaignSend && (!booking || ["event", "quantity", "attendee", "otp"].includes(booking.stage)))
+  const canShowComposer = (!wizardReview && !publishOptions && !deleteOptions && !pendingDeletion && !pendingEventUpdate && !campaignOptions && !pendingCampaignSend && (!booking || booking.stage !== "payment"))
     || (isVoiceConversationActive && Boolean(currentVoiceTaskPrompt));
   const refreshOrganizationViews = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: ["events"] }),
@@ -571,18 +623,76 @@ export function ChatbotWidget() {
     }).open();
   };
 
-  const searchBookingEvents = async (query: string) => {
-    if (query.trim().length < 2) {
+  const selectBookingEventBySlug = async (slug: string, fallbackQuery = "") => {
+    setLoading(true);
+    setBookingError(null);
+    try {
+      const { data } = await api.get<ApiResponse<PublicEventResponse<EventDto>>>(`/public/events/${slug}`);
+      if (!data.success || !data.data) throw new Error(data.error || "Could not load this event.");
+      if (!data.data.availability.isOpen) {
+        setBookingError(data.data.availability.message);
+        return false;
+      }
+      setBooking((current) => current ? {
+        ...current,
+        stage: "ticket",
+        selectedEvent: data.data,
+        selectedTicket: undefined,
+        quantity: 1,
+        answers: {},
+        fieldIndex: 0,
+        editingFieldFromReview: false,
+        email: undefined,
+        otp: undefined,
+        idempotencyKey: undefined,
+        paymentOrder: undefined,
+      } : current);
+      return true;
+    } catch (error) {
+      if (fallbackQuery) {
+        await searchBookingEvents(fallbackQuery, { autoSelectSingleOpen: true });
+      } else {
+        setBookingError(getErrorMessage(error, "Could not load this event. Please choose another."));
+      }
+      return false;
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const searchBookingEvents = async (
+    query: string,
+    options: { autoSelectSingleOpen?: boolean } = {}
+  ) => {
+    const trimmedQuery = query.trim();
+    if (trimmedQuery.length === 1) {
       setBookingError("Enter at least 2 characters so I can find the event.");
       return;
     }
     setLoading(true);
     setBookingError(null);
     try {
-      const { data } = await api.get<ApiResponse<{ events: PublicEventSearchItemDto[] }>>("/public/events/search", { params: { query: query.trim() } });
+      const { data } = await api.get<ApiResponse<{ events: PublicEventSearchItemDto[] }>>("/public/events/search", {
+        params: trimmedQuery ? { query: trimmedQuery } : undefined,
+      });
       if (!data.success || !data.data) throw new Error(data.error || "Could not search events.");
-      setBooking((current) => current ? { ...current, stage: "eventChoice", query, results: data.data!.events } : current);
-      if (!data.data.events.length) setBookingError("I couldn’t find a published event with that name. Try another event name or category.");
+      const events = data.data.events;
+      const openEvents = events.filter((eventItem) => eventItem.availability.isOpen);
+
+      setBooking((current) => current ? { ...current, stage: "eventChoice", query: trimmedQuery, results: events } : current);
+
+      if (options.autoSelectSingleOpen && openEvents.length === 1) {
+        await selectBookingEventBySlug(openEvents[0]!.slug);
+        return;
+      }
+
+      if (!events.length) {
+        setBookingError(
+          trimmedQuery
+            ? "I couldn’t find a published event with that name. Try another event name or category."
+            : "There are no published events available for registration right now."
+        );
+      }
     } catch (error) {
       setBookingError(getErrorMessage(error, "Could not search published events. Please try again."));
     } finally {
@@ -591,29 +701,181 @@ export function ChatbotWidget() {
   };
 
   const selectBookingEvent = async (result: PublicEventSearchItemDto) => {
-    setLoading(true);
-    setBookingError(null);
-    try {
-      const { data } = await api.get<ApiResponse<PublicEventResponse<EventDto>>>(`/public/events/${result.slug}`);
-      if (!data.success || !data.data) throw new Error(data.error || "Could not load this event.");
-      if (!data.data.availability.isOpen) {
-        setBookingError(data.data.availability.message);
-        return;
-      }
-      setBooking((current) => current ? { ...current, stage: "ticket", selectedEvent: data.data, selectedTicket: undefined, quantity: 1, answers: {}, fieldIndex: 0 } : current);
-    } catch (error) {
-      setBookingError(getErrorMessage(error, "Could not load this event. Please choose another."));
-    } finally {
-      setLoading(false);
-    }
+    await selectBookingEventBySlug(result.slug);
   };
 
   const chooseBookingTicket = (ticket: TicketCategoryDto) => {
     if (!booking || !booking.selectedEvent || ticket.remainingSeats < 1) return;
     const paid = ticket.price > 0;
+    const sortedFields = [...booking.selectedEvent.event.formFields].sort((a, b) => a.order - b.order);
+    const nextStage: BookingStage = paid ? "quantity" : sortedFields.length > 0 ? "attendee" : "review";
     setBookingError(null);
-    setBooking({ ...booking, selectedTicket: ticket, quantity: 1, stage: paid ? "quantity" : "attendee", fieldIndex: 0 });
+    setMessage("");
+    setBooking({
+      ...booking,
+      selectedTicket: ticket,
+      quantity: 1,
+      stage: nextStage,
+      fieldIndex: 0,
+      editingFieldFromReview: false,
+      otp: undefined,
+      idempotencyKey: undefined,
+      paymentOrder: undefined,
+    });
+  };
+
+  const startBookingWizard = async (requestText: string, previousAssistantMessage: string) => {
+    setEventDraft(null);
+    setWizardReview(false);
+    setWizardStep(0);
+    setTicketTierWizard(null);
+    setPublishOptions(null);
+    setDeleteOptions(null);
+    setPendingDeletion(null);
+    setPendingEventUpdate(null);
+    setCampaignOptions(null);
+    setPendingCampaignSend(null);
     setBookingError(null);
+
+    const extractedQuery = extractBookingEventQuery(requestText);
+    const historySlugs = extractEventSlugsFromText(previousAssistantMessage);
+
+    setBooking({
+      stage: "event",
+      query: extractedQuery,
+      results: [],
+      quantity: 1,
+      answers: {},
+      fieldIndex: 0,
+      editingFieldFromReview: false,
+    });
+    setMessages((items) => [
+      ...items,
+      {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        text: "Let’s complete your registration step by step here in chat. No organization account is needed.",
+      },
+    ]);
+
+    if (!extractedQuery && historySlugs.length === 1) {
+      const loaded = await selectBookingEventBySlug(historySlugs[0]!);
+      if (loaded) return;
+    }
+
+    if (extractedQuery.length >= 2) {
+      await searchBookingEvents(extractedQuery, { autoSelectSingleOpen: true });
+      return;
+    }
+
+    await searchBookingEvents("", { autoSelectSingleOpen: false });
+  };
+
+  const goToBookingField = (targetIndex: number, fromReview = false) => {
+    if (!booking?.selectedEvent) return;
+    const sortedFields = [...booking.selectedEvent.event.formFields].sort((a, b) => a.order - b.order);
+    const clampedIndex = Math.max(0, Math.min(targetIndex, sortedFields.length - 1));
+    const targetField = sortedFields[clampedIndex];
+    setBookingError(null);
+    setBooking({
+      ...booking,
+      stage: "attendee",
+      fieldIndex: clampedIndex,
+      editingFieldFromReview: fromReview,
+      otp: undefined,
+      idempotencyKey: undefined,
+      paymentOrder: undefined,
+    });
+    setMessage(targetField ? formatBookingAnswerForInput(booking.answers[targetField.id]) : "");
+    window.setTimeout(() => inputRef.current?.focus(), 50);
+  };
+
+  const goBackBookingStep = () => {
+    if (!booking) return;
+    setBookingError(null);
+    if (booking.stage === "attendee") {
+      if (booking.editingFieldFromReview) {
+        setMessage("");
+        setBooking({ ...booking, stage: "review", editingFieldFromReview: false });
+        return;
+      }
+      if (booking.fieldIndex > 0) {
+        goToBookingField(booking.fieldIndex - 1, false);
+        return;
+      }
+      setMessage("");
+      setBooking({
+        ...booking,
+        stage: bookingPaid ? "quantity" : "ticket",
+      });
+      return;
+    }
+    if (booking.stage === "quantity") {
+      setMessage("");
+      setBooking({ ...booking, stage: "ticket" });
+      return;
+    }
+    if (booking.stage === "ticket") {
+      setMessage("");
+      setBooking({ ...booking, stage: "eventChoice" });
+      return;
+    }
+    if (booking.stage === "otp" || booking.stage === "payment") {
+      setMessage("");
+      setBooking({ ...booking, stage: "review", otp: undefined });
+    }
+  };
+
+  const submitBookingReview = async () => {
+    if (!booking?.selectedEvent || !booking.selectedTicket || loading) return;
+    setLoading(true);
+    setBookingError(null);
+    try {
+      const { data } = await api.post<ApiResponse<OtpIssuedResponse>>(
+        `/public/events/${booking.selectedEvent.event.slug}/send-otp`,
+        {
+          ticketCategoryId: booking.selectedTicket.id,
+          quantity: booking.quantity,
+          answers: booking.answers,
+        }
+      );
+      if (!data.success || !data.data) throw new Error(data.error || "Could not send the verification code.");
+      const targetEmail = data.data.email || String(booking.answers.email ?? "");
+      setMessage("");
+      setBooking({
+        ...booking,
+        stage: "otp",
+        editingFieldFromReview: false,
+        email: targetEmail,
+        otp: undefined,
+        idempotencyKey: undefined,
+        paymentOrder: undefined,
+      });
+      setBookingCooldown(data.data.resendCooldownSeconds || 60);
+      setMessages((items) => [
+        ...items,
+        {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          text: `I sent a 6-digit verification code to ${targetEmail}. Enter it below${booking.selectedTicket!.price > 0 ? " to continue to secure Razorpay checkout" : " to confirm your free ticket"}.`,
+        },
+      ]);
+      window.setTimeout(() => inputRef.current?.focus(), 50);
+    } catch (error) {
+      setBookingError(getErrorMessage(error, "Could not send the verification code. Review your email/details and try again."));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const cancelBooking = () => {
+    setBooking(null);
+    setBookingError(null);
+    setMessage("");
+    setMessages((items) => [
+      ...items,
+      { id: crypto.randomUUID(), role: "assistant", text: "Okay, I cancelled the ticket registration. Let me know whenever you want to register!" },
+    ]);
   };
 
   const resendBookingOtp = async () => {
@@ -641,24 +903,24 @@ export function ChatbotWidget() {
     const enteredText = rawValue.trim();
     setBookingError(null);
     if (booking.stage === "event") {
-      await searchBookingEvents(enteredText);
+      await searchBookingEvents(enteredText, { autoSelectSingleOpen: true });
       return;
     }
     if (booking.stage === "eventChoice") {
       if (!booking.results.length) {
-        await searchBookingEvents(enteredText);
+        await searchBookingEvents(enteredText, { autoSelectSingleOpen: true });
         return;
       }
       const matchedEvents = booking.results.filter((result) => enteredText.toLowerCase().includes(result.name.toLowerCase()));
       if (matchedEvents.length === 1) await selectBookingEvent(matchedEvents[0]!);
-      else setBookingError("I couldn’t match that to one event. Say its full name from the choices.");
+      else await searchBookingEvents(enteredText, { autoSelectSingleOpen: true });
       return;
     }
     if (booking.stage === "ticket") {
       const availableTickets = booking.selectedEvent?.tickets ?? [];
       const matchedTickets = availableTickets.filter((ticket) => enteredText.toLowerCase().includes(ticket.name.toLowerCase()));
       if (matchedTickets.length === 1) chooseBookingTicket(matchedTickets[0]!);
-      else setBookingError("I couldn’t match that to one ticket category. Say its full name from the choices.");
+      else setBookingError("I couldn’t match that to one ticket category. Choose one of the cards above or type its exact name.");
       return;
     }
     if (booking.stage === "quantity") {
@@ -668,7 +930,8 @@ export function ChatbotWidget() {
         setBookingError(`Enter a whole number from 1 to ${maxAllowedQuantity}.`);
         return;
       }
-      setBooking({ ...booking, quantity: requestedQuantity, stage: "attendee", fieldIndex: 0 });
+      const nextStage: BookingStage = bookingFields.length > 0 ? "attendee" : "review";
+      setBooking({ ...booking, quantity: requestedQuantity, stage: nextStage, fieldIndex: 0, editingFieldFromReview: false });
       return;
     }
     if (booking.stage === "attendee" && currentBookingField) {
@@ -692,27 +955,29 @@ export function ChatbotWidget() {
       }
       const answers = { ...booking.answers, ...answerValidation.data };
       const nextIndex = booking.fieldIndex + 1;
-      if (nextIndex < bookingFields.length) {
-        setBooking({ ...booking, answers, fieldIndex: nextIndex });
+      if (booking.editingFieldFromReview || nextIndex >= bookingFields.length) {
+        setBooking({
+          ...booking,
+          answers,
+          fieldIndex: Math.max(0, bookingFields.length - 1),
+          stage: "review",
+          editingFieldFromReview: false,
+          otp: undefined,
+          idempotencyKey: undefined,
+          paymentOrder: undefined,
+        });
         return;
       }
-      if (!booking.selectedEvent || !booking.selectedTicket) return;
-      setLoading(true);
-      try {
-        const { data } = await api.post<ApiResponse<OtpIssuedResponse>>(`/public/events/${booking.selectedEvent.event.slug}/send-otp`, {
-          ticketCategoryId: booking.selectedTicket.id,
-          quantity: booking.quantity,
-          answers,
-        });
-        if (!data.success || !data.data) throw new Error(data.error || "Could not send the verification code.");
-        setBooking({ ...booking, answers, fieldIndex: nextIndex, stage: "otp", email: data.data.email || String(answers.email ?? "") });
-        setBookingCooldown(data.data.resendCooldownSeconds || 60);
-        setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: `I sent a verification code to ${data.data!.email || String(answers.email ?? "")}. Enter it below${booking.selectedTicket!.price > 0 ? " to open Razorpay checkout" : " to confirm your free ticket"}.` }]);
-      } catch (error) {
-        setBooking({ ...booking, answers });
-        setBookingError(getErrorMessage(error, "Could not send the verification code. Please check your details and try again."));
-      } finally {
-        setLoading(false);
+      setBooking({ ...booking, answers, fieldIndex: nextIndex, editingFieldFromReview: false });
+      return;
+    }
+    if (booking.stage === "review") {
+      if (/\b(?:submit|confirm|send|proceed|yes|haan|han|ok)\b/i.test(enteredText)) {
+        await submitBookingReview();
+      } else if (/\b(?:edit|change|modify|back|update)\b/i.test(enteredText)) {
+        goToBookingField(0, false);
+      } else {
+        setBookingError("Click “Submit” to send your verification OTP, or click “Edit details” to make changes.");
       }
       return;
     }
@@ -1414,13 +1679,8 @@ export function ChatbotWidget() {
       return;
     }
 
-    if (!hasActiveTask && isTicketBookingRequest(text)) {
-      setEventDraft(null);
-      setWizardReview(false);
-      setWizardStep(0);
-      setBooking({ stage: "event", query: "", results: [], quantity: 1, answers: {}, fieldIndex: 0 });
-      setBookingError(null);
-      setMessages((items) => [...items, { id: crypto.randomUUID(), role: "assistant", text: "Sure, I can help you book a ticket. Which event would you like? You can book as a guest; no organization account is needed." }]);
+    if (!hasActiveTask && isTicketBookingRequest(text, latestAssistantMessage)) {
+      await startBookingWizard(text, latestAssistantMessage);
       return;
     }
 
@@ -1708,20 +1968,301 @@ export function ChatbotWidget() {
           {booking && (
             <div className="ml-12 w-[calc(100%-3rem)] max-w-[360px] rounded-2xl border border-indigo-100 bg-white p-4 shadow-sm">
               <div className="mb-3 rounded-xl bg-indigo-50 px-3 py-2.5 text-sm leading-5 text-slate-800">
-                {booking.stage === "event" && "Which event would you like to book? Enter its name or category below."}
-                {booking.stage === "eventChoice" && (booking.results.length ? `Choose the event you mean${booking.results.length === 1 ? "." : ":"}` : "No matching published events. Search again with another name.")}
-                {booking.stage === "ticket" && `Choose a ticket for ${booking.selectedEvent?.event.name}.`}
-                {booking.stage === "quantity" && <>How many {booking.selectedTicket?.name} tickets would you like? There are {booking.selectedTicket?.remainingSeats ?? 0} left (up to 10 per booking).{/^\d+$/.test(message.trim()) && <span className="mt-1 block text-xs font-medium text-indigo-700">Estimated total: ₹{((booking.selectedTicket?.price ?? 0) * Number(message)).toLocaleString("en-IN")}</span>}</>}
-                {booking.stage === "attendee" && currentBookingField && <><span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-indigo-600">Attendee details · {booking.fieldIndex + 1} of {bookingFields.length}</span>{currentBookingField.label}{currentBookingField.required && <span className="text-rose-600"> *</span>}{!currentBookingField.required && <span className="mt-1 block text-xs text-slate-500">Optional · type “skip” to continue</span>}</>}
-                {booking.stage === "otp" && `Enter the 6-digit verification code sent to ${booking.email}. ${booking.selectedTicket?.price ? "After verification, Razorpay will open for payment." : "After verification, your free ticket will be booked."}`}
-                {booking.stage === "payment" && `Complete your ₹${((booking.paymentOrder?.amount ?? 0) / 100).toLocaleString("en-IN")} payment in Razorpay to confirm your ticket.`}
+                {booking.stage === "event" && "Searching available published events…"}
+                {booking.stage === "eventChoice" && (booking.results.length ? `Choose an event to register${booking.results.length === 1 ? "" : ` (${booking.results.length} found)`}:` : "No matching published events. Search below with another name or category.")}
+                {booking.stage === "ticket" && (
+                  <>
+                    <span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-indigo-600">Step · Ticket Category</span>
+                    Choose a ticket category for <span className="font-semibold">{booking.selectedEvent?.event.name}</span>.
+                  </>
+                )}
+                {booking.stage === "quantity" && (
+                  <>
+                    <span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-indigo-600">Step · Quantity</span>
+                    How many <span className="font-semibold">{booking.selectedTicket?.name}</span> tickets would you like? ({booking.selectedTicket?.remainingSeats ?? 0} left · up to 10)
+                    {/^\d+$/.test(message.trim()) && Number(message.trim()) > 0 && (
+                      <span className="mt-1 block text-xs font-medium text-indigo-700">
+                        Estimated total: ₹{((booking.selectedTicket?.price ?? 0) * Number(message)).toLocaleString("en-IN")}
+                      </span>
+                    )}
+                  </>
+                )}
+                {booking.stage === "attendee" && currentBookingField && (
+                  <>
+                    <span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-indigo-600">
+                      {booking.editingFieldFromReview ? "Edit detail" : `Attendee details · ${booking.fieldIndex + 1} of ${bookingFields.length}`}
+                    </span>
+                    {currentBookingField.label}
+                    {currentBookingField.required && <span className="text-rose-600"> *</span>}
+                    {!currentBookingField.required && <span className="mt-1 block text-xs text-slate-500">Optional · type “skip” to continue</span>}
+                  </>
+                )}
+                {booking.stage === "review" && (
+                  <>
+                    <span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-indigo-600">Final Check · Review Details</span>
+                    Review your registration details before we send your verification OTP.
+                  </>
+                )}
+                {booking.stage === "otp" && (
+                  <>
+                    <span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-indigo-600">Verification · Email OTP</span>
+                    Enter the 6-digit verification code sent to <span className="font-semibold">{booking.email}</span>.{" "}
+                    {booking.selectedTicket?.price ? "After OTP verification, Razorpay checkout will open for payment." : "After OTP verification, your free ticket will be confirmed."}
+                  </>
+                )}
+                {booking.stage === "payment" && (
+                  <>
+                    <span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-indigo-600">Payment · Razorpay Checkout</span>
+                    Complete your ₹{((booking.paymentOrder?.amount ?? 0) / 100).toLocaleString("en-IN")} payment in Razorpay to confirm your ticket.
+                  </>
+                )}
               </div>
-              {booking.stage === "eventChoice" && <div className="space-y-2">{booking.results.map((result) => <button key={result.slug} type="button" disabled={!result.availability.isOpen || loading} onClick={() => void selectBookingEvent(result)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-left transition hover:border-indigo-400 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50"><span className="block text-sm font-semibold text-slate-900">{result.name}</span><span className="mt-0.5 block text-xs text-slate-500">{result.category}{result.date ? ` · ${new Date(result.date).toLocaleDateString()}` : ""}</span>{!result.availability.isOpen && <span className="mt-1 block text-xs text-rose-600">{result.availability.message}</span>}</button>)}<button type="button" onClick={() => { setBooking({ ...booking, stage: "event" }); setBookingError(null); }} className="px-1 py-1 text-xs font-medium text-indigo-700 hover:underline">Search for another event</button></div>}
-              {booking.stage === "ticket" && <div className="space-y-2">{booking.selectedEvent?.tickets.map((ticket) => <button key={ticket.id} type="button" disabled={ticket.remainingSeats <= 0 || loading} onClick={() => chooseBookingTicket(ticket)} className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2.5 text-left transition hover:border-indigo-400 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50"><span><span className="block text-sm font-semibold text-slate-900">{ticket.name} <span className="font-normal text-slate-500">{ticket.price > 0 ? `· ₹${ticket.price.toLocaleString("en-IN")}` : "· Free"}</span></span><span className="mt-0.5 block text-xs text-slate-500">{ticket.remainingSeats} left{ticket.description ? ` · ${ticket.description}` : ""}</span></span><span className="text-indigo-600">›</span></button>)}</div>}
-              {booking.stage === "attendee" && (currentBookingField?.options?.length ?? 0) > 0 && <div className="mb-2 flex flex-wrap gap-1.5">{currentBookingField?.options?.map((option) => <button key={option} type="button" onClick={() => setMessage((current) => currentBookingField?.type === "checkbox" ? current ? `${current}, ${option}` : option : option)} className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100">{option}</button>)}</div>}
-              {booking.stage === "otp" && <button type="button" disabled={loading || bookingCooldown > 0} onClick={() => void resendBookingOtp()} className="mt-2 text-xs font-medium text-indigo-700 disabled:text-slate-400">{bookingCooldown > 0 ? `Resend code in ${bookingCooldown}s` : "Resend verification code"}</button>}
-              {booking.stage === "payment" && <button type="button" disabled={loading} onClick={() => void retryBookingPayment()} className="mt-1 w-full rounded-lg bg-indigo-700 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-800 disabled:opacity-60">{loading ? "Opening checkout…" : "Open Razorpay checkout"}</button>}
+
+              {booking.stage === "eventChoice" && (
+                <div className="space-y-2">
+                  {booking.results.map((result) => (
+                    <button
+                      key={result.slug}
+                      type="button"
+                      disabled={!result.availability.isOpen || loading}
+                      onClick={() => void selectBookingEvent(result)}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-left transition hover:border-indigo-400 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <span className="block text-sm font-semibold text-slate-900">{result.name}</span>
+                      <span className="mt-0.5 block text-xs text-slate-500">
+                        {result.category}
+                        {result.date ? ` · ${new Date(result.date).toLocaleDateString()}` : ""}
+                        {result.tickets.length > 0 && ` · ${Math.min(...result.tickets.map((t) => t.price)) > 0 ? `From ₹${Math.min(...result.tickets.map((t) => t.price)).toLocaleString("en-IN")}` : "Free"}`}
+                      </span>
+                      {!result.availability.isOpen && <span className="mt-1 block text-xs text-rose-600">{result.availability.message}</span>}
+                    </button>
+                  ))}
+                  {booking.query && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => void searchBookingEvents("")}
+                      className="px-1 py-1 text-xs font-medium text-indigo-700 hover:underline"
+                    >
+                      Show all open events
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {booking.stage === "ticket" && (
+                <div className="space-y-2">
+                  {booking.selectedEvent?.tickets.map((ticket) => (
+                    <button
+                      key={ticket.id}
+                      type="button"
+                      disabled={ticket.remainingSeats <= 0 || loading}
+                      onClick={() => chooseBookingTicket(ticket)}
+                      className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2.5 text-left transition hover:border-indigo-400 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <span>
+                        <span className="block text-sm font-semibold text-slate-900">
+                          {ticket.name}{" "}
+                          <span className="font-normal text-slate-500">
+                            {ticket.price > 0 ? `· ₹${ticket.price.toLocaleString("en-IN")}` : "· Free"}
+                          </span>
+                        </span>
+                        <span className="mt-0.5 block text-xs text-slate-500">
+                          {ticket.remainingSeats} left{ticket.description ? ` · ${ticket.description}` : ""}
+                        </span>
+                      </span>
+                      <span className="text-indigo-600">›</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {booking.stage === "quantity" && (
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  {[1, 2, 3, 4].filter((count) => count <= Math.min(10, booking.selectedTicket?.remainingSeats ?? 0)).map((count) => (
+                    <button
+                      key={count}
+                      type="button"
+                      disabled={loading}
+                      onClick={() => void advanceBooking(String(count))}
+                      className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      {count} {count === 1 ? "ticket" : "tickets"} · ₹{((booking.selectedTicket?.price ?? 0) * count).toLocaleString("en-IN")}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {booking.stage === "attendee" && (currentBookingField?.options?.length ?? 0) > 0 && (
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  {currentBookingField?.options?.map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      disabled={loading}
+                      onClick={() => {
+                        if (currentBookingField.type === "dropdown" || currentBookingField.type === "radio") {
+                          setMessage("");
+                          void advanceBooking(option);
+                        } else {
+                          setMessage((current) => (current ? `${current}, ${option}` : option));
+                        }
+                      }}
+                      className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                    >
+                      {option}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {booking.stage === "review" && booking.selectedEvent && booking.selectedTicket && (
+                <div className="space-y-3 text-xs text-slate-700">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Event</p>
+                        <p className="font-semibold text-slate-900">{booking.selectedEvent.event.name}</p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={() => setBooking({ ...booking, stage: "eventChoice" })}
+                        className="shrink-0 font-medium text-indigo-700 hover:underline"
+                      >
+                        Change
+                      </button>
+                    </div>
+                    <div className="flex items-start justify-between gap-2 border-t border-slate-200/80 pt-2">
+                      <div>
+                        <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Ticket & Total</p>
+                        <p className="font-semibold text-slate-900">
+                          {booking.selectedTicket.name} × {booking.quantity}{" "}
+                          <span className="text-indigo-700">
+                            ({booking.selectedTicket.price > 0
+                              ? `₹${(booking.selectedTicket.price * booking.quantity).toLocaleString("en-IN")}`
+                              : "Free"})
+                          </span>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={() => setBooking({ ...booking, stage: "ticket" })}
+                        className="shrink-0 font-medium text-indigo-700 hover:underline"
+                      >
+                        Change
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 p-3 space-y-2">
+                    {bookingFields.map((field, index) => (
+                      <div key={field.id} className="flex items-start justify-between gap-2 border-b border-slate-100 pb-1.5 last:border-b-0 last:pb-0">
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-medium text-slate-400">{field.label}</p>
+                          <p className="break-words font-medium text-slate-900">
+                            {formatBookingAnswerForDisplay(booking.answers[field.id])}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => goToBookingField(index, true)}
+                          className="shrink-0 font-medium text-indigo-700 hover:underline"
+                        >
+                          Edit
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <p className="rounded-lg bg-indigo-50/80 px-2.5 py-2 text-[11px] leading-4 text-slate-600">
+                    {booking.selectedTicket.price > 0
+                      ? `Next: Verify your email (${String(booking.answers.email ?? "")}) via 6-digit OTP, then complete ₹${(booking.selectedTicket.price * booking.quantity).toLocaleString("en-IN")} payment in Razorpay.`
+                      : `Next: Verify your email (${String(booking.answers.email ?? "")}) via 6-digit OTP to confirm your free ticket.`}
+                  </p>
+
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => goToBookingField(0, false)}
+                      className="flex-1 rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-60"
+                    >
+                      Edit details
+                    </button>
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => void submitBookingReview()}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-indigo-700 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-800 disabled:opacity-60"
+                    >
+                      <Check size={14} />
+                      {loading ? "Sending OTP…" : "Submit"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {booking.stage === "otp" && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    disabled={loading || bookingCooldown > 0}
+                    onClick={() => void resendBookingOtp()}
+                    className="text-xs font-medium text-indigo-700 disabled:text-slate-400"
+                  >
+                    {bookingCooldown > 0 ? `Resend code in ${bookingCooldown}s` : "Resend verification code"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => setBooking({ ...booking, stage: "review", otp: undefined })}
+                    className="text-xs font-medium text-slate-600 hover:text-indigo-700 hover:underline"
+                  >
+                    Edit details
+                  </button>
+                </div>
+              )}
+
+              {booking.stage === "payment" && (
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void retryBookingPayment()}
+                    className="mt-1 w-full rounded-lg bg-indigo-700 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-800 disabled:opacity-60"
+                  >
+                    {loading ? "Opening checkout…" : `Pay ₹${((booking.paymentOrder?.amount ?? 0) / 100).toLocaleString("en-IN")} with Razorpay`}
+                  </button>
+                </div>
+              )}
+
               {bookingError && <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700">{bookingError}</p>}
+
+              <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2">
+                {["ticket", "quantity", "attendee"].includes(booking.stage) ? (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={goBackBookingStep}
+                    className="text-xs font-medium text-slate-600 hover:text-indigo-700"
+                  >
+                    ← {booking.editingFieldFromReview ? "Back to review" : "Back"}
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={cancelBooking}
+                  className="text-xs font-medium text-slate-500 hover:text-rose-600"
+                >
+                  Cancel booking
+                </button>
+              </div>
             </div>
           )}
           {publishOptions && publishOptions.length > 0 && (
@@ -1752,7 +2293,7 @@ export function ChatbotWidget() {
           {ticketTierWizard && <div className="mb-3 px-1" aria-label={`Ticket form progress: ${Math.round((ticketTierWizard.step / 3) * 100)}%`}><div className="mb-1.5 flex items-center justify-between text-xs font-medium text-slate-500"><span>Ticket category progress</span><span>{ticketTierWizard.step} of 3 · {Math.round((ticketTierWizard.step / 3) * 100)}%</span></div><div className="h-1.5 overflow-hidden rounded-full bg-indigo-100"><div className="h-full rounded-full bg-indigo-600 transition-all duration-300" style={{ width: `${Math.round((ticketTierWizard.step / 3) * 100)}%` }} /></div></div>}
           {isVoiceConversationActive && <p className="mb-2 px-2 text-xs font-medium text-indigo-600" role="status">{isRecording ? "Listening… speak your answer." : speakingMessageId ? "Speaking the next step…" : loading ? "Working on it…" : "Voice conversation is on. I’ll listen after each question."}</p>}
           {canShowComposer && <form onSubmit={sendMessage} className="relative flex min-w-0 items-end rounded-[24px] border border-indigo-200 bg-white shadow-sm transition focus-within:border-indigo-600 focus-within:ring-2 focus-within:ring-indigo-100">
-              <textarea ref={inputRef} value={message} onChange={(event) => { setMessage((booking?.stage === "otp" ? event.target.value.replace(/\D/g, "").slice(0, 6) : event.target.value)); if (voiceAutoSendTimeoutRef.current !== null) { window.clearTimeout(voiceAutoSendTimeoutRef.current); voiceAutoSendTimeoutRef.current = null; if (voiceCountdownIntervalRef.current !== null) window.clearInterval(voiceCountdownIntervalRef.current); voiceCountdownIntervalRef.current = null; setVoiceSendCountdown(0); voiceAutoSpeakNextRef.current = false; autoVoiceSubmitRef.current = false; setSpeechNotice("Message edited. Press send when you’re ready."); } }} onKeyDown={onInputKeyDown} required rows={1} maxLength={booking?.stage === "otp" ? 6 : 2000} placeholder={wizardReview ? "Say “create draft” or “edit details”" : booking?.stage === "eventChoice" ? "Say the event name" : booking?.stage === "ticket" ? "Say the ticket name" : ticketTierWizard ? ["Ticket category name", "Number of seats", "Price in INR"][ticketTierWizard.step] : booking?.stage === "otp" ? "6-digit code" : booking?.stage === "quantity" ? "Number of tickets" : currentBookingField ? currentBookingField.placeholder || `Enter ${currentBookingField.label}` : currentWizardField ? wizardQuestions[currentWizardField].placeholder : "Ask EventCraft…"} className="max-h-[180px] min-h-[48px] min-w-0 flex-1 resize-none rounded-[inherit] border-0 bg-transparent px-4 py-3 text-[0.95rem] leading-6 outline-none placeholder:text-slate-400" aria-label={ticketTierWizard ? "Ticket category detail" : currentBookingField?.label || (currentWizardField ? wizardQuestions[currentWizardField].title : "Message to EventCraft assistant")} />
+              <textarea ref={inputRef} value={message} onChange={(event) => { setMessage((booking?.stage === "otp" ? event.target.value.replace(/\D/g, "").slice(0, 6) : event.target.value)); if (voiceAutoSendTimeoutRef.current !== null) { window.clearTimeout(voiceAutoSendTimeoutRef.current); voiceAutoSendTimeoutRef.current = null; if (voiceCountdownIntervalRef.current !== null) window.clearInterval(voiceCountdownIntervalRef.current); voiceCountdownIntervalRef.current = null; setVoiceSendCountdown(0); voiceAutoSpeakNextRef.current = false; autoVoiceSubmitRef.current = false; setSpeechNotice("Message edited. Press send when you’re ready."); } }} onKeyDown={onInputKeyDown} required rows={1} maxLength={booking?.stage === "otp" ? 6 : 2000} placeholder={wizardReview ? "Say “create draft” or “edit details”" : booking?.stage === "eventChoice" ? "Search event name or click one above" : booking?.stage === "ticket" ? "Click a ticket above or type its name" : booking?.stage === "review" ? "Click Submit or Edit details (or type “submit”)" : ticketTierWizard ? ["Ticket category name", "Number of seats", "Price in INR"][ticketTierWizard.step] : booking?.stage === "otp" ? "6-digit code" : booking?.stage === "quantity" ? "Number of tickets" : currentBookingField ? currentBookingField.placeholder || `Enter ${currentBookingField.label}` : currentWizardField ? wizardQuestions[currentWizardField].placeholder : "Ask EventCraft…"} className="max-h-[180px] min-h-[48px] min-w-0 flex-1 resize-none rounded-[inherit] border-0 bg-transparent px-4 py-3 text-[0.95rem] leading-6 outline-none placeholder:text-slate-400" aria-label={ticketTierWizard ? "Ticket category detail" : currentBookingField?.label || (currentWizardField ? wizardQuestions[currentWizardField].title : "Message to EventCraft assistant")} />
               <div className="flex h-[47px] items-center gap-1 pr-2">
                 <HoverTooltip text={isVoiceConversationActive ? "Stop voice conversation" : "Speak your message"}>
                   <button type="button" onClick={toggleVoiceInput} disabled={loading} className={`grid h-9 w-9 place-items-center rounded-full transition ${isVoiceConversationActive ? "animate-pulse bg-rose-50 text-rose-600" : "text-indigo-500 hover:bg-indigo-50"} disabled:opacity-50`} aria-label={isVoiceConversationActive ? "Stop voice conversation" : "Start voice conversation"}>{isVoiceConversationActive ? <MicOff size={19} /> : <Mic size={19} />}</button>

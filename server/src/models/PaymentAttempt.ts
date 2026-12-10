@@ -10,9 +10,10 @@ export interface IPaymentAttempt extends Document {
   amount: number;
   quantity: number;
   currency: string;
-  status: "creating" | "created" | "paid";
+  status: "creating" | "created" | "processing" | "paid" | "refund_required";
   registrationId?: string;
   createdAt: Date;
+  expiresAt?: Date;
 }
 
 const schema = new Schema<IPaymentAttempt>(
@@ -26,12 +27,15 @@ const schema = new Schema<IPaymentAttempt>(
     amount: { type: Number, required: true, min: 1 },
     quantity: { type: Number, required: true, min: 1, max: 10 },
     currency: { type: String, required: true, default: "INR" },
-    status: { type: String, enum: ["creating", "created", "paid"], default: "creating" },
+    status: { type: String, enum: ["creating", "created", "processing", "paid", "refund_required"], default: "creating" },
     registrationId: { type: String },
-    createdAt: { type: Date, default: Date.now, expires: 86400 },
+    createdAt: { type: Date, default: Date.now },
+    expiresAt: { type: Date },
   },
   { versionKey: false }
 );
+
+schema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 export const PaymentAttempt: Model<IPaymentAttempt> =
   mongoose.models.PaymentAttempt || mongoose.model("PaymentAttempt", schema);

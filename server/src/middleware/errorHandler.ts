@@ -18,7 +18,7 @@ export class AppError extends Error {
 export function notFoundHandler(req: Request, res: Response<ApiResponse>): void {
   res.status(404).json({
     success: false,
-    error: `Route ${req.method} ${req.originalUrl} not found`,
+    error: "Route not found",
   });
 }
 
@@ -28,6 +28,11 @@ export function errorHandler(
   res: Response<ApiResponse>,
   _next: NextFunction
 ): void {
+  if (res.headersSent) {
+    _next(err);
+    return;
+  }
+
   if (err instanceof AppError) {
     res.status(err.statusCode).json({
       success: false,
@@ -38,15 +43,28 @@ export function errorHandler(
   }
 
   if (err instanceof multer.MulterError) {
-    const message =
-      err.code === "LIMIT_FILE_SIZE"
-        ? "Image size must not exceed 2MB"
-        : err.message;
+    const messages: Record<string, string> = {
+      LIMIT_FILE_SIZE: "Image size must not exceed 2MB",
+      LIMIT_FILE_COUNT: "Only one image can be uploaded at a time",
+      LIMIT_UNEXPECTED_FILE: "Unexpected upload field",
+    };
     res.status(400).json({
       success: false,
-      error: message,
+      error: messages[err.code] ?? "Image upload could not be processed",
     });
     return;
+  }
+
+  if (typeof err === "object" && err !== null && "status" in err) {
+    const statusCode = Number((err as { status?: unknown }).status);
+    if (statusCode === 413) {
+      res.status(413).json({ success: false, error: "Request payload is too large" });
+      return;
+    }
+    if (statusCode === 415) {
+      res.status(415).json({ success: false, error: "Unsupported request content encoding" });
+      return;
+    }
   }
 
   if (
@@ -74,7 +92,24 @@ export function errorHandler(
     return;
   }
 
-  console.error("[error]", err);
+  if (typeof err === "object" && err !== null && "code" in err && (err as { code?: unknown }).code === 11000) {
+    res.status(409).json({ success: false, error: "A record with these details already exists" });
+    return;
+  }
+
+  if (typeof err === "object" && err !== null && "name" in err) {
+    const errorName = (err as { name?: unknown }).name;
+    if (errorName === "ValidationError") {
+      res.status(400).json({ success: false, error: "Submitted data is invalid" });
+      return;
+    }
+    if (errorName === "CastError") {
+      res.status(400).json({ success: false, error: "Invalid identifier or value" });
+      return;
+    }
+  }
+
+  console.error("[error] Unhandled application error", err instanceof Error ? err.name : "UnknownError");
   res.status(500).json({
     success: false,
     error: "Internal server error",

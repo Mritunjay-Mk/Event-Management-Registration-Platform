@@ -23,12 +23,28 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 
-app.set("trust proxy", 1);
+app.disable("x-powered-by");
+app.set("trust proxy", env.TRUST_PROXY_HOPS);
 
 app.use(
   helmet({
     crossOriginResourcePolicy: { policy: "cross-origin" },
-    contentSecurityPolicy: false,
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        baseUri: ["'self'"],
+        objectSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+        formAction: ["'self'", "https://*.razorpay.com"],
+        scriptSrc: ["'self'", "https://checkout.razorpay.com"],
+        styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+        fontSrc: ["'self'", "data:", "https://fonts.gstatic.com"],
+        imgSrc: ["'self'", "data:", "blob:", "https://res.cloudinary.com"],
+        connectSrc: ["'self'", "https://*.razorpay.com"],
+        frameSrc: ["https://*.razorpay.com"],
+        ...(env.NODE_ENV === "production" ? { upgradeInsecureRequests: [] } : {}),
+      },
+    },
   })
 );
 
@@ -40,8 +56,8 @@ app.use(
 );
 
 app.use(cookieParser());
-app.use(express.json({ limit: "1mb" }));
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: "256kb", strict: true }));
+app.use(express.urlencoded({ extended: false, limit: "32kb", parameterLimit: 100 }));
 
 app.use("/api", apiRateLimiter);
 app.use("/api/health", healthRoutes);
@@ -58,7 +74,16 @@ app.use("/api/*", notFoundHandler);
 if (env.NODE_ENV === "production") {
   const clientDistPath = path.resolve(__dirname, "../../client/dist");
   if (fs.existsSync(clientDistPath)) {
-    app.use(express.static(clientDistPath));
+    app.use(express.static(clientDistPath, {
+      dotfiles: "deny",
+      index: false,
+      maxAge: "1d",
+      setHeaders: (res, filePath) => {
+        if (path.basename(filePath) === "index.html" || path.extname(filePath) === ".html") {
+          res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+        }
+      },
+    }));
     app.get("*", (_req, res) => {
       res.sendFile(path.join(clientDistPath, "index.html"));
     });

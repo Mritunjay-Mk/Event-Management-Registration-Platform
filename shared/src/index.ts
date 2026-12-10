@@ -27,8 +27,7 @@ export interface PaginationMeta {
 }
 
 export interface HealthStatus {
-  status: "ok";
-  environment: string;
+  status: "ok" | "unavailable";
   database: "connected" | "disconnected" | "connecting" | "disconnecting";
   timestamp: string;
 }

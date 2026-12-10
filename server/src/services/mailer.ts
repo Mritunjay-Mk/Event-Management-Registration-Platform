@@ -38,6 +38,9 @@ export async function sendEmail({
   const from = env.EMAIL_FROM || "onboarding@resend.dev";
 
   if (!client) {
+    if (env.NODE_ENV === "production") {
+      throw new Error("Transactional email is not configured. Set RESEND_API_KEY before sending verification codes.");
+    }
     console.log("[mailer] RESEND_API_KEY missing; logging email to console:", {
       from,
       to,

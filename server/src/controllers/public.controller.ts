@@ -296,21 +296,28 @@ export async function createPublicPaymentOrder(
     }
     await verifyOtpCode({ email: attendeeEmail, purpose: "event_registration", scopeKey: event._id.toString(), otp: body.otp, consume: true });
     try {
-      await PaymentAttempt.create({ idempotencyKey: body.idempotencyKey, requestHash, eventId: event._id, ticketCategoryId: selectedTicket._id, email: attendeeEmail, amount, quantity, currency: "INR", status: "creating" });
+      await PaymentAttempt.create({ idempotencyKey: body.idempotencyKey, requestHash, eventId: event._id, ticketCategoryId: selectedTicket._id, email: attendeeEmail, amount, quantity, currency: "INR", status: "creating", expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000) });
     } catch (error) {
       if ((error as { code?: number }).code === 11000) throw new AppError("Payment order is initializing. Retry in a moment.", 409);
       throw error;
     }
     const auth = Buffer.from(`${env.RAZORPAY_KEY_ID}:${env.RAZORPAY_KEY_SECRET}`).toString("base64");
-    const response = await fetch("https://api.razorpay.com/v1/orders", {
-      method: "POST",
-      headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ amount, currency: "INR", receipt: body.idempotencyKey.replace(/-/g, "").slice(0, 40), notes: { eventId: event._id.toString(), ticketId: selectedTicket._id.toString(), email: attendeeEmail, quantity: String(quantity) } }),
-    });
-    const order = await response.json() as { id?: string; amount?: number; currency?: string; error?: { description?: string } };
-    if (!response.ok || !order.id || order.amount !== amount || order.currency !== "INR") {
+    let response: globalThis.Response;
+    try {
+      response = await fetch("https://api.razorpay.com/v1/orders", {
+        method: "POST",
+        headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ amount, currency: "INR", receipt: body.idempotencyKey.replace(/-/g, "").slice(0, 40), notes: { eventId: event._id.toString(), ticketId: selectedTicket._id.toString(), email: attendeeEmail, quantity: String(quantity) } }),
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch {
       await PaymentAttempt.deleteOne({ idempotencyKey: body.idempotencyKey, status: "creating" });
-      throw new AppError(order.error?.description || "Could not create Razorpay order", 502);
+      throw new AppError("Payment provider could not be reached. Please retry.", 502);
+    }
+    const order = await response.json().catch(() => null) as { id?: string; amount?: number; currency?: string } | null;
+    if (!response.ok || !order || !order.id || order.amount !== amount || order.currency !== "INR") {
+      await PaymentAttempt.deleteOne({ idempotencyKey: body.idempotencyKey, status: "creating" });
+      throw new AppError("Payment provider could not create the order. Please retry.", 502);
     }
     await PaymentAttempt.updateOne({ idempotencyKey: body.idempotencyKey, status: "creating" }, { $set: { razorpayOrderId: order.id, status: "created" } });
     res.status(201).json({ success: true, data: { orderId: order.id, amount, currency: "INR", keyId: env.RAZORPAY_KEY_ID } });
@@ -322,6 +329,8 @@ export async function registerForPublicEvent(
   res: Response<ApiResponse<{ registration: RegistrationConfirmationDto }>>,
   next: NextFunction
 ): Promise<void> {
+  let reservedPaymentAttemptId: mongoose.Types.ObjectId | null = null;
+  let registrationCreated = false;
   try {
     const body = req.body as PublicRegisterBodyInput;
     const {
@@ -347,10 +356,25 @@ export async function registerForPublicEvent(
       const receivedBuffer = Buffer.from(razorpaySignature);
       if (expectedBuffer.length !== receivedBuffer.length || !crypto.timingSafeEqual(expectedBuffer, receivedBuffer)) throw new AppError("Payment signature verification failed", 400);
       const auth = Buffer.from(`${env.RAZORPAY_KEY_ID}:${env.RAZORPAY_KEY_SECRET}`).toString("base64");
-      const paymentResponse = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}`, { headers: { Authorization: `Basic ${auth}` } });
-      const payment = await paymentResponse.json() as { order_id?: string; amount?: number; currency?: string; status?: string };
-      if (!paymentResponse.ok || payment.order_id !== razorpayOrderId || payment.amount !== attempt.amount || payment.currency !== "INR" || payment.status !== "captured") throw new AppError("Payment has not been captured", 402);
+      let paymentResponse: globalThis.Response;
+      try {
+        paymentResponse = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}`, {
+          headers: { Authorization: `Basic ${auth}` },
+          signal: AbortSignal.timeout(10_000),
+        });
+      } catch {
+        throw new AppError("Payment provider could not be reached. Please retry registration.", 502);
+      }
+      const payment = await paymentResponse.json().catch(() => null) as { order_id?: string; amount?: number; currency?: string; status?: string } | null;
+      if (!paymentResponse.ok || !payment || payment.order_id !== razorpayOrderId || payment.amount !== attempt.amount || payment.currency !== "INR" || payment.status !== "captured") throw new AppError("Payment has not been captured", 402);
       if (attempt.status === "paid" && attempt.registrationId) throw new AppError("This payment has already been used for a registration", 409);
+      const reservedAttempt = await PaymentAttempt.findOneAndUpdate(
+        { _id: attempt._id, status: "created" },
+        { $set: { status: "processing" } },
+        { new: true }
+      );
+      if (!reservedAttempt) throw new AppError("This payment is already being processed or has been used. Please wait and check your confirmation.", 409);
+      reservedPaymentAttemptId = reservedAttempt._id;
     } else {
       if (body.razorpayOrderId || body.razorpayPaymentId || body.razorpaySignature) throw new AppError("Unexpected payment details for a free ticket", 400);
       if (quantity !== 1) throw new AppError("Free registrations are limited to one seat per registration", 400);
@@ -368,6 +392,10 @@ export async function registerForPublicEvent(
     );
 
     if (!claimedTicket) {
+      if (reservedPaymentAttemptId) {
+        await PaymentAttempt.updateOne({ _id: reservedPaymentAttemptId, status: "processing" }, { $set: { status: "refund_required" }, $unset: { expiresAt: 1 } });
+        throw new AppError(`Payment was captured, but “${selectedTicket.name}” sold out before the seat could be reserved. Contact the organizer to arrange a refund.`, 409);
+      }
       throw new AppError(`"${selectedTicket.name}" tickets are sold out`, 400);
     }
 
@@ -386,6 +414,10 @@ export async function registerForPublicEvent(
       const totalRegistered = totals[0]?.totalRegistered ?? 0;
       if (totalRegistered > event.maxRegistrations) {
         await releaseClaimedSeat(claimedTicket._id, quantity);
+        if (reservedPaymentAttemptId) {
+          await PaymentAttempt.updateOne({ _id: reservedPaymentAttemptId, status: "processing" }, { $set: { status: "refund_required" }, $unset: { expiresAt: 1 } });
+          throw new AppError("Payment was captured, but the event reached its registration limit. Contact the organizer to arrange a refund.", 409);
+        }
         throw new AppError(
           "This event has reached its maximum registration capacity.",
           400
@@ -419,6 +451,10 @@ export async function registerForPublicEvent(
         const keyPattern = (error as { keyPattern?: Record<string, unknown> })
           .keyPattern;
         if (keyPattern && ("email" in keyPattern || "eventId" in keyPattern)) {
+          if (reservedPaymentAttemptId) {
+            await PaymentAttempt.updateOne({ _id: reservedPaymentAttemptId, status: "processing" }, { $set: { status: "refund_required" }, $unset: { expiresAt: 1 } });
+            throw new AppError("Payment was captured, but this email is already registered for the event. Contact the organizer to arrange a refund.", 409);
+          }
           throw new AppError(
             "This email is already registered for this event",
             409
@@ -427,6 +463,7 @@ export async function registerForPublicEvent(
       }
       throw error;
     }
+    registrationCreated = true;
 
     const confirmation = buildRegistrationConfirmationDto(
       registration,
@@ -435,8 +472,8 @@ export async function registerForPublicEvent(
       quantity
     );
 
-    if ((selectedTicket.price ?? 0) > 0 && body.razorpayOrderId) {
-      await PaymentAttempt.updateOne({ razorpayOrderId: body.razorpayOrderId }, { $set: { status: "paid", registrationId } });
+    if (reservedPaymentAttemptId) {
+      await PaymentAttempt.updateOne({ _id: reservedPaymentAttemptId, status: "processing" }, { $set: { status: "paid", registrationId } });
     }
 
     const [crmResult, emailResult] = await Promise.allSettled([
@@ -457,10 +494,10 @@ export async function registerForPublicEvent(
     ]);
 
     if (crmResult.status === "rejected") {
-      console.error("[registration] CRM contact upsert failed:", crmResult.reason);
+      console.error("[registration] CRM contact upsert failed", crmResult.reason instanceof Error ? crmResult.reason.name : "UnknownError");
     }
     if (emailResult.status === "rejected") {
-      console.error("[registration] Confirmation email failed:", emailResult.reason);
+      console.error("[registration] Confirmation email failed", emailResult.reason instanceof Error ? emailResult.reason.name : "UnknownError");
     }
 
     res.status(201).json({
@@ -468,6 +505,19 @@ export async function registerForPublicEvent(
       data: { registration: confirmation },
     });
   } catch (error) {
+    // Keep failed paid attempts reserved. Releasing them blindly could allow the same
+    // captured Razorpay payment to create a second registration on a retry.
+    if (reservedPaymentAttemptId && !registrationCreated) {
+      try {
+        await PaymentAttempt.updateOne(
+          { _id: reservedPaymentAttemptId, status: "processing" },
+          { $set: { status: "refund_required" }, $unset: { expiresAt: 1 } }
+        );
+      } catch {
+        console.error("[payment] Failed to persist refund_required state; reconciliation is urgent.");
+      }
+      console.error("[payment] A verified payment did not finish registration; attempt remains reserved for reconciliation.");
+    }
     next(error);
   }
 }

@@ -109,7 +109,10 @@ export async function sendCampaign(req: Request, res: Response<ApiResponse<{ cam
         if (result.status === "fulfilled") sentCount += 1;
         else {
           failedCount += 1;
-          console.error("[campaign] delivery failed", { campaignId: campaign._id.toString(), contactId: batch[offset]?._id.toString(), error: result.reason });
+          console.error("[campaign] delivery failed", {
+            campaignId: campaign._id.toString(),
+            error: result.reason instanceof Error ? result.reason.name : "UnknownError",
+          });
         }
       }
       await EmailCampaign.updateOne({ _id: campaign._id, orgId: req.org._id, status: "sending" }, { $set: { recipientCount: contacts.length, sentCount, failedCount } });
